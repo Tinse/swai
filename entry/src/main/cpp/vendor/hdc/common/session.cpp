@@ -395,6 +395,7 @@ void HdcSessionBase::PushAsyncMessage(const uint32_t sessionId, const uint8_t me
 
 void HdcSessionBase::WorkerPendding()
 {
+    threadSessionMain = uv_thread_self();
     StartLoopMonitor();
     uv_run(&loopMain, UV_RUN_DEFAULT);
     ClearInstanceResource();

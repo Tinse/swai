@@ -1951,6 +1951,9 @@ struct Index {
   }
 
   private triggerForegroundRecheckIfNeeded(): void {
+    if (this.context !== undefined) {
+      this.applyDebugSnapshot(BridgeController.getInstance().getDebugSnapshot());
+    }
     if (this.context === undefined || this.connected || this.busy) {
       this.waitingForSettingsReturn = false;
       return;

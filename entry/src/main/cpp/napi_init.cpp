@@ -30,6 +30,43 @@ namespace {
 
 swshell::DeviceSession *gSession = nullptr;
 std::string gKeyDir;
+std::mutex gStateCbMutex;
+napi_threadsafe_function gStateTsfn = nullptr;
+
+struct StateChangeEvent {
+    bool ready = false;
+    std::string detail;
+};
+
+static void StateCallJs(napi_env env, napi_value js_cb, void * /*context*/, void *data)
+{
+    auto *event = static_cast<StateChangeEvent *>(data);
+    if (event == nullptr) {
+        return;
+    }
+    if (env != nullptr && js_cb != nullptr) {
+        napi_value argv[2] = { nullptr, nullptr };
+        napi_get_boolean(env, event->ready, &argv[0]);
+        napi_create_string_utf8(env, event->detail.c_str(), event->detail.size(), &argv[1]);
+        napi_value undefined = nullptr;
+        napi_get_undefined(env, &undefined);
+        napi_value callRet = nullptr;
+        napi_call_function(env, undefined, js_cb, 2, argv, &callRet);
+    }
+    delete event;
+}
+
+void EmitStateToJs(bool ready, const std::string &detail)
+{
+    std::lock_guard<std::mutex> lock(gStateCbMutex);
+    if (gStateTsfn == nullptr) {
+        return;
+    }
+    auto *event = new StateChangeEvent{ ready, detail };
+    if (napi_call_threadsafe_function(gStateTsfn, event, napi_tsfn_nonblocking) != napi_ok) {
+        delete event;
+    }
+}
 
 napi_value MakeString(napi_env env, const std::string &value)
 {
@@ -69,6 +106,9 @@ swshell::DeviceSession *EnsureSession()
 {
     if (gSession == nullptr) {
         gSession = new swshell::DeviceSession();
+        gSession->stateSink = [](bool ready, const std::string &detail) {
+            EmitStateToJs(ready, detail);
+        };
     }
     return gSession;
 }
@@ -557,6 +597,36 @@ napi_value GetSessionState(napi_env env, napi_callback_info info)
     return object;
 }
 
+napi_value SetStateCallback(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+
+    napi_threadsafe_function newTsfn = nullptr;
+    if (argc >= 1 && argv[0] != nullptr) {
+        napi_valuetype t = napi_undefined;
+        napi_typeof(env, argv[0], &t);
+        if (t == napi_function) {
+            napi_value resourceName = nullptr;
+            napi_create_string_utf8(env, "swshellState", NAPI_AUTO_LENGTH, &resourceName);
+            napi_create_threadsafe_function(env, argv[0], nullptr, resourceName, 0, 1,
+                                            nullptr, nullptr, nullptr, StateCallJs, &newTsfn);
+        }
+    }
+
+    napi_threadsafe_function oldTsfn = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gStateCbMutex);
+        oldTsfn = gStateTsfn;
+        gStateTsfn = newTsfn;
+    }
+    if (oldTsfn != nullptr) {
+        napi_release_threadsafe_function(oldTsfn, napi_tsfn_release);
+    }
+    return MakeBool(env, true);
+}
+
 /* --- public key -------------------------------------------------------- */
 
 napi_value PublicKey(napi_env env, napi_callback_info info)
@@ -1021,6 +1091,7 @@ napi_value InitAll(napi_env env, napi_value exports)
         { "listPorts", nullptr, ListPorts, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "isConnected", nullptr, IsConnected, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "getSessionState", nullptr, GetSessionState, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "setStateCallback", nullptr, SetStateCallback, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "publicKey", nullptr, PublicKey, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "runJs", nullptr, RunJs, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "runPython", nullptr, RunPython, nullptr, nullptr, nullptr, napi_default, nullptr },

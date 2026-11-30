@@ -208,6 +208,15 @@ export function getSessionStateNative(): ShellSessionState {
 }
 
 export type ChunkCallback = (chunk: string) => void;
+export type StateCallback = (ready: boolean, detail: string) => void;
+
+export function setStateCallbackNative(cb: StateCallback | null): void {
+  try {
+    swshell.setStateCallback(cb);
+  } catch (_err) {
+    // Fallback if native module does not expose setStateCallback
+  }
+}
 
 /**
  * Runs one command on the device with streaming output callback.

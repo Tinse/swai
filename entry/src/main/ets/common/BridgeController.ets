@@ -26,6 +26,7 @@ import {
   isConnectedNative,
   listPortsNative,
   publicKeyNative,
+  setStateCallbackNative,
   ShellConnectResult,
   ShellDiscoveryResult,
   ShellExecResult
@@ -80,6 +81,11 @@ export class BridgeController {
       this.debugSnapshot.lastError = this.lastError;
       this.debugSnapshot.phase = 'not_enabled';
     } else {
+      setStateCallbackNative((ready: boolean, detail: string) => {
+        if (!ready) {
+          this.handleUnexpectedDisconnect(detail);
+        }
+      });
       this.loadPersistedTarget(context).catch(() => {});
     }
     return ok;

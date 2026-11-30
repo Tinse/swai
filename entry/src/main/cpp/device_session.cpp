@@ -956,9 +956,27 @@ bool DeviceSession::Exec(const std::string &command, const std::string &bundleNa
     }
 
     if (ctx->sendRet < 0) {
-        std::lock_guard<std::mutex> lock(execMutex_);
-        pendingChannelId_ = 0;
-        streamChunkSink_ = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(execMutex_);
+            pendingChannelId_ = 0;
+            streamChunkSink_ = nullptr;
+        }
+        bool shouldTearDown = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (handshakeOk_ && session_ != nullptr && session_->sessionId == activeSessionId) {
+                handshakeOk_ = false;
+                awaitingAuth_ = false;
+                connectedPort_ = 0;
+                session_ = nullptr;
+                shouldTearDown = true;
+            }
+        }
+        if (shouldTearDown) {
+            FreeSession(activeSessionId);
+            Report("command send failed; marking device session disconnected");
+            ReportState(false, "failed to send the command");
+        }
         result.error = "failed to send the command";
         return false;
     }

@@ -157,7 +157,11 @@ int HdcTCPBase::WriteUvTcpFd(uv_tcp_t *tcp, uint8_t *buf, int size)
         return ERR_GENERIC;
     }
     uv_os_fd_t uvfd;
-    uv_fileno(reinterpret_cast<uv_handle_t*>(tcp), &uvfd);
+    if (uv_fileno(reinterpret_cast<uv_handle_t*>(tcp), &uvfd) != 0) {
+        WRITE_LOG(LOG_FATAL, "WriteUvTcpFd uv_fileno failed");
+        delete[] buf;
+        return ERR_GENERIC;
+    }
 #ifdef _WIN32
     int fd = (uv_os_sock_t)uvfd;
 #else
