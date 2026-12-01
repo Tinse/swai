@@ -13,7 +13,7 @@
 [![Architecture](https://img.shields.io/badge/Runtime-In--Process%20DSH%20Harness-4F46E5?style=flat-square)](#-系统架构-architecture)
 [![License](https://img.shields.io/badge/License-Apache%202.0-0F766E?style=flat-square)](LICENSE)
 
-[产品官网](https://shuwei-ai.github.io/swai/) · [快速开始](#-快速开始-getting-started) · [界面预览](#-界面预览-screenshots) · [系统架构](#-系统架构-architecture) · [跨应用自动化配置](#-跨应用控制与自动化配置-cross-app-automation-setup) · [下载 Release](https://github.com/shuwei-ai/swai/releases)
+[产品官网](https://shuwei-ai.github.io/swai/) · [快速开始](#-快速开始-getting-started) · [界面预览](#-界面预览-screenshots) · [使用案例](#-使用案例-use-cases) · [系统架构](#-系统架构-architecture) · [跨应用自动化配置](#-跨应用控制与自动化配置-cross-app-automation-setup) · [下载 Release](https://github.com/shuwei-ai/swai/releases)
 
 </div>
 
@@ -51,6 +51,17 @@
   </tr>
 </table>
 </div>
+
+---
+
+## 🎬 使用案例 (Use Cases)
+
+| 场景 | 一句话指令示例 | 说明 | 实测视频 |
+| :--- | :--- | :--- | :--- |
+| 🎵 **汽水音乐搜歌播放** | “打开汽水音乐，搜索晴天并播放” | 自动启动汽水音乐，定位搜索框输入歌名并点击播放 | [小红书实测](https://xhslink.cn/o/7VVzIQj4GAK) |
+| 🎁 **汽水音乐看广告领会员** | “帮我把汽水音乐的广告看完，领会员” | 自动进入福利页播放激励广告、识别倒计时并关闭直到领完奖励 | [小红书实测](https://xhslink.cn/o/A69fqmdlujV) |
+| 📝 **撰写并发布小红书** | “把今天的开发记录整理成一篇小红书发出去” | 根据素材生成标题、正文与标签，自动选图填写并发布 | — |
+| 📰 **公众号写作与排版** | “把这篇技术文章排版好，存到公众号草稿箱” | 将 Markdown 转换为公众号精美排版并写入后台草稿箱 | — |
 
 ---
 
