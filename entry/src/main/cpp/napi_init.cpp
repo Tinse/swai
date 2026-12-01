@@ -28,6 +28,7 @@
 
 namespace {
 
+std::mutex gSessionMutex;
 swshell::DeviceSession *gSession = nullptr;
 std::string gKeyDir;
 std::mutex gStateCbMutex;
@@ -104,6 +105,7 @@ napi_value MakeExecResult(napi_env env, const swshell::ExecResult &result)
 
 swshell::DeviceSession *EnsureSession()
 {
+    std::lock_guard<std::mutex> lock(gSessionMutex);
     if (gSession == nullptr) {
         gSession = new swshell::DeviceSession();
         gSession->stateSink = [](bool ready, const std::string &detail) {
@@ -113,12 +115,10 @@ swshell::DeviceSession *EnsureSession()
     return gSession;
 }
 
-void DestroySession()
+swshell::DeviceSession *GetSessionIfCreated()
 {
-    if (gSession != nullptr) {
-        delete gSession;
-        gSession = nullptr;
-    }
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    return gSession;
 }
 
 }  // namespace
@@ -126,7 +126,7 @@ void DestroySession()
 namespace swshell {
 DeviceSession* GetActiveDeviceSession()
 {
-    return gSession;
+    return GetSessionIfCreated();
 }
 }
 
@@ -272,11 +272,12 @@ struct ExecTask {
 void ExecExecute(napi_env env, void *data)
 {
     ExecTask *task = static_cast<ExecTask *>(data);
-    if (gSession == nullptr) {
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    if (session == nullptr) {
         task->result.error = "not connected";
         return;
     }
-    gSession->Exec(task->command, task->bundleName, task->result, task->timeoutSeconds);
+    session->Exec(task->command, task->bundleName, task->result, task->timeoutSeconds);
 }
 
 void ExecComplete(napi_env env, napi_status status, void *data)
@@ -373,7 +374,8 @@ static void StreamCallJs(napi_env env, napi_value js_cb, void *context, void *da
 void ExecStreamExecute(napi_env env, void *data)
 {
     StreamExecTask *task = static_cast<StreamExecTask *>(data);
-    if (gSession == nullptr) {
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    if (session == nullptr) {
         task->result.error = "not connected";
         return;
     }
@@ -390,7 +392,7 @@ void ExecStreamExecute(napi_env env, void *data)
         };
     }
 
-    gSession->Exec(task->command, task->bundleName, task->result, task->timeoutSeconds, onChunk);
+    session->Exec(task->command, task->bundleName, task->result, task->timeoutSeconds, onChunk);
 }
 
 void ExecStreamComplete(napi_env env, napi_status status, void *data)
@@ -467,8 +469,9 @@ napi_value ExecStream(napi_env env, napi_callback_info info)
 napi_value Abort(napi_env env, napi_callback_info info)
 {
     bool ok = false;
-    if (gSession != nullptr) {
-        ok = gSession->Abort();
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    if (session != nullptr) {
+        ok = session->Abort();
     }
     return MakeBool(env, ok);
 }
@@ -542,8 +545,9 @@ napi_value ExecSync(napi_env env, napi_callback_info info)
             bundleName.assign(len, '\0');
             napi_get_value_string_utf8(env, argv[1], bundleName.data(), len + 1, &len);
         }
-        if (gSession != nullptr) {
-            gSession->Exec(command, bundleName, result);
+        swshell::DeviceSession *session = GetSessionIfCreated();
+        if (session != nullptr) {
+            session->Exec(command, bundleName, result);
         } else {
             result.error = "not connected";
         }
@@ -571,7 +575,10 @@ napi_value ListPorts(napi_env env, napi_callback_info info)
 
 napi_value Disconnect(napi_env env, napi_callback_info info)
 {
-    DestroySession();
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    if (session != nullptr) {
+        session->Disconnect();
+    }
     return MakeBool(env, true);
 }
 
@@ -579,14 +586,16 @@ napi_value Disconnect(napi_env env, napi_callback_info info)
 
 napi_value IsConnected(napi_env env, napi_callback_info info)
 {
-    return MakeBool(env, gSession != nullptr && gSession->IsReady());
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    return MakeBool(env, session != nullptr && session->IsReady());
 }
 
 napi_value GetSessionState(napi_env env, napi_callback_info info)
 {
     swshell::SessionStateSnapshot snap;
-    if (gSession != nullptr) {
-        snap = gSession->GetSessionState();
+    swshell::DeviceSession *session = GetSessionIfCreated();
+    if (session != nullptr) {
+        snap = session->GetSessionState();
     }
     napi_value object = nullptr;
     napi_create_object(env, &object);

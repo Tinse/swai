@@ -71,7 +71,33 @@ DeviceSession::DeviceSession() : HdcSessionBase(true)
 
 DeviceSession::~DeviceSession()
 {
+    uint32_t sidToWait = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (session_ != nullptr) {
+            sidToWait = session_->sessionId;
+        } else if (currentAttemptSessionId_ != 0) {
+            sidToWait = currentAttemptSessionId_;
+        }
+    }
     Disconnect();
+    /*
+     * Give the main loop a chance to finish FreeSessionOpeate ->
+     * FreeSessionContinue -> FreeSessionFinally so SessionWorkThread exits
+     * cleanly before the loop stops and this object is destroyed.
+     */
+    if (sidToWait != 0) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (AdminSession(Hdc::OP_QUERY, sidToWait, nullptr) != nullptr &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    StopLoop();
+    if (tcpClient_ != nullptr) {
+        delete tcpClient_;
+        tcpClient_ = nullptr;
+    }
 }
 
 void DeviceSession::OnWakeAsync(uv_async_t *handle)
@@ -610,12 +636,12 @@ void DeviceSession::Disconnect()
     }
     execCv_.notify_all();
     if (activeSid != 0) {
+        /*
+         * Keep loopMain and tcpClient_ alive so HdcSessionBase can complete
+         * FreeSessionOpeate -> SP_STOP_SESSION -> FreeSessionContinue ->
+         * FreeSessionFinally and tear down SessionWorkThread cleanly.
+         */
         FreeSession(activeSid);
-    }
-    StopLoop();
-    if (tcpClient_ != nullptr) {
-        delete tcpClient_;
-        tcpClient_ = nullptr;
     }
 }
 
