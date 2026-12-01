@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-label="Swai Architecture Diagram">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+    <linearGradient id="uiGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0A59F7"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="coreGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="sysGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arrowDown" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 2 L 5 8 L 9 2 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrowUp" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 8 L 5 2 L 9 8 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="960" height="560" rx="20" fill="url(#bgGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="480" y="38" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="700" fill="#0F172A">Swai · HarmonyOS NEXT 端侧个人智能体架构</text>
+  <text x="480" y="58" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#64748B">In-Process DSH Harness · Native NDK Bridge · Local Privacy-First Execution</text>
+
+  <!-- ==================== LAYER 1: UI LAYER ==================== -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="78" width="888" height="128" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+    <rect x="36" y="78" width="888" height="34" rx="16" fill="url(#uiGrad)"/>
+    <rect x="36" y="96" width="888" height="16" fill="url(#uiGrad)"/>
+    <text x="56" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">UI 交互层 · Swai UI Layer (ArkUI / ArkTS)</text>
+    <text x="904" y="100" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#DBEAFE">HarmonyOS NEXT Stage Model</text>
+
+    <!-- Sub-cards -->
+    <rect x="56" y="124" width="270" height="68" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="72" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">DSH 智能体对话与工作区</text>
+    <text x="72" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">ArkWeb 前端 · 流式思考链 · 多工作区管理</text>
+    <text x="72" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">Index.ets · Directory Picker Browse</text>
+
+    <rect x="345" y="124" width="270" height="68" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="361" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">画中画浏览器 &amp; 思考胶囊</text>
+    <text x="361" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">全屏 / 悬浮窗 / 贴边胶囊自由切换</text>
+    <text x="361" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">BrowserFloatingPip · ThinkingCapsule</text>
+
+    <rect x="634" y="124" width="270" height="68" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="650" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">侧边抽屉 &amp; Shell 终端</text>
+    <text x="650" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">无线调试引导 · 后台保活 · xterm 终端</text>
+    <text x="650" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">SideDrawer · WebTerminalView</text>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="280" y1="210" x2="280" y2="236" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowDown)"/>
+  <line x1="300" y1="236" x2="300" y2="210" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowUp)"/>
+  <rect x="316" y="213" width="328" height="22" rx="11" fill="#E0E7FF"/>
+  <text x="480" y="228" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600" fill="#3730A3">Local HTTP / SSE · JS Bridge · Event Stream</text>
+  <line x1="660" y1="210" x2="660" y2="236" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowDown)"/>
+  <line x1="680" y1="236" x2="680" y2="210" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowUp)"/>
+
+  <!-- ==================== LAYER 2: AGENT CORE RUNTIME ==================== -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="242" width="888" height="128" rx="16" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.5"/>
+    <rect x="36" y="242" width="888" height="34" rx="16" fill="url(#coreGrad)"/>
+    <rect x="36" y="260" width="888" height="16" fill="url(#coreGrad)"/>
+    <text x="56" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">智能体核心运行时 · Agent Core Runtime Engine</text>
+    <text x="904" y="264" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#EDE9FE">In-Process Multi-Runtime</text>
+
+    <!-- Sub-cards -->
+    <rect x="56" y="288" width="270" height="68" rx="10" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
+    <text x="72" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">DeepSeek Harness (DSH)</text>
+    <text x="72" y="331" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">进程内 libnode.so · 任务规划 · 上下文编排</text>
+    <text x="72" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">dsh_host.cpp · DshAgentManager</text>
+
+    <rect x="345" y="288" width="270" height="68" rx="10" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
+    <text x="361" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">ToolBridge &amp; 工具注册中心</text>
+    <text x="361" y="331" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">Bash · Read/Write/Edit · Glob/Grep · Fetch</text>
+    <text x="361" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">swai-tools.mjs · ToolRegistry · MCP</text>
+
+    <rect x="634" y="288" width="270" height="68" rx="10" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
+    <text x="650" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">离线代码沙箱 &amp; CDP 驱动</text>
+    <text x="650" y="331" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">Python 3.13 / V8 JS · 网页自动化与排版</text>
+    <text x="650" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">py_sandbox · js_sandbox · CdpClient</text>
+  </g>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="280" y1="374" x2="280" y2="400" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowDown)"/>
+  <line x1="300" y1="400" x2="300" y2="374" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowUp)"/>
+  <rect x="316" y="377" width="328" height="22" rx="11" fill="#CCFBF1"/>
+  <text x="480" y="392" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600" fill="#115E59">N-API (C ABI) · Loopback HDC · System Kits</text>
+  <line x1="660" y1="374" x2="660" y2="400" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowDown)"/>
+  <line x1="680" y1="400" x2="680" y2="374" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrowUp)"/>
+
+  <!-- ==================== LAYER 3: SYSTEM & EXECUTION LAYER ==================== -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="406" width="888" height="128" rx="16" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+    <rect x="36" y="406" width="888" height="34" rx="16" fill="url(#sysGrad)"/>
+    <rect x="36" y="424" width="888" height="16" fill="url(#sysGrad)"/>
+    <text x="56" y="428" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">系统能力与执行底座 · System &amp; Execution Layer (HarmonyOS NDK)</text>
+    <text x="904" y="428" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#CCFBF1">arm64-v8a · Local Sandbox</text>
+
+    <!-- Sub-cards -->
+    <rect x="56" y="452" width="270" height="68" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
+    <text x="72" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">无线调试特权通道 (HDC)</text>
+    <text x="72" y="495" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">免 Root · uid 2000 Shell · uitest 跨应用操控</text>
+    <text x="72" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">ShellBridgeService · BridgeController</text>
+
+    <rect x="345" y="452" width="270" height="68" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
+    <text x="361" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">原生沙箱 &amp; 公共目录桥接</text>
+    <text x="361" y="495" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">应用沙箱持久化 · Download / Documents 授权</text>
+    <text x="361" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">AgentWorkspace · @ohos.file.fs</text>
+
+    <rect x="634" y="452" width="270" height="68" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
+    <text x="650" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">后台长任务保活 &amp; 权限门控</text>
+    <text x="650" y="495" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">长时任务防冻结 · 动态权限申请 · 远程 SSH</text>
+    <text x="650" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">BackgroundKeepAlive · PermissionGate</text>
+  </g>
+</svg>
