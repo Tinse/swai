@@ -1,6 +1,6 @@
 /*
  * The bridge's UI with Dual-Tab Architecture:
- * 1. Shell Console: Interactive shell with uid 2000, streaming output, and Shizuku protocol provider.
+ * 1. Shell Console: Interactive shell with uid 2000 and real-time streaming output.
  * 2. AI Agent: Native HarmonyOS Pi Coding & System Agent with bash, read, write, and edit tools.
  */
 import common from '@ohos.app.ability.common';
@@ -22,9 +22,6 @@ import {
   parsePortInput
 } from '../common/HdcDebugState';
 import { GrantEntry, GrantStore } from '../service/GrantStore';
-import { Shizuku } from '../client/Shizuku';
-import { WebTerminalView } from '../terminal/WebTerminalView';
-import { TerminalController } from '../terminal/TerminalController';
 import {
   AgentConfigStore,
   AgentModelConfig,
@@ -161,7 +158,6 @@ struct Index {
   private pageScroller: Scroller = new Scroller();
   private consoleScroller: Scroller = new Scroller();
   private consoleHScroller: Scroller = new Scroller();
-  @State private terminalMode: 'xterm' | 'text' = 'xterm';
   @State private terminalFullscreen: boolean = false;
   @State private activeMainTab: 'console' | 'dsh' | 'browser' = 'dsh';
   @State private isDrawerOpen: boolean = false;
@@ -2094,6 +2090,7 @@ struct Index {
   }
 
   private disconnectBridge(): void {
+    this.terminalFullscreen = false;
     BridgeController.getInstance().disconnect();
     this.refresh();
     promptAction.showToast({ message: '已断开开发者调试连接', duration: 1500 });
@@ -2122,15 +2119,6 @@ struct Index {
    */
   private async run(): Promise<void> {
     if (this.busy) {
-      return;
-    }
-    if (this.terminalMode === 'xterm') {
-      this.busy = true;
-      try {
-        await TerminalController.getInstance().runCommand(this.command);
-      } finally {
-        this.busy = false;
-      }
       return;
     }
     this.busy = true;
@@ -2180,16 +2168,20 @@ struct Index {
   }
 
   private stop(): void {
-    TerminalController.getInstance().abortCurrentCommand();
     BridgeController.getInstance().abort();
   }
 
   private clearOutput(): void {
-    if (this.terminalMode === 'xterm') {
-      TerminalController.getInstance().clearScreen();
-    }
     this.output = '';
     this.consoleHScroller.scrollEdge(Edge.Start);
+  }
+
+  private copyOutput(): void {
+    if (this.output.length === 0) {
+      promptAction.showToast({ message: '暂无可复制的输出', duration: 1500 });
+      return;
+    }
+    this.copyTextToClipboard(this.output);
   }
 
   private async revoke(bundleName: string): Promise<void> {
@@ -2200,316 +2192,276 @@ struct Index {
     await this.loadGrants();
   }
 
-  private async testShizukuSdk(): Promise<void> {
-    if (!this.connected) {
-      this.message = '请先连接设备调试服务。';
-      return;
-    }
-    this.busy = true;
-    this.output = '==> 开始运行 Shizuku SDK 兼容性自测...\n';
-    try {
-      this.output += '1. 正在绑定 Shizuku / ShellBridge 服务...\n';
-      const bound = await Shizuku.bind(this.context as common.Context);
-      this.output += `   bind() 结果: ${bound ? '成功' : '失败'}\n`;
-      if (!bound) {
-        this.output += '❌ 无法绑定服务，请确认 ExtensionAbility 配置。\n';
-        return;
-      }
-
-      this.output += '2. 测试 pingBinder()...\n';
-      const ping = await Shizuku.pingBinder();
-      this.output += `   pingBinder(): ${ping} (服务活跃响应)\n`;
-
-      this.output += '3. 测试 getVersion()...\n';
-      const version = await Shizuku.getVersion();
-      this.output += `   getVersion(): v${version}\n`;
-
-      this.output += '4. 测试 getUid()...\n';
-      const uid = await Shizuku.getUid();
-      this.output += `   getUid(): ${uid} (预期 2000 shell)\n`;
-
-      this.output += '5. 测试 getSelinuxContext()...\n';
-      const secon = await Shizuku.getSelinuxContext();
-      this.output += `   getSelinuxContext(): ${secon}\n`;
-
-      this.output += '6. 测试 checkSelfPermission()...\n';
-      const hasPerm = await Shizuku.checkSelfPermission();
-      this.output += `   checkSelfPermission(): ${hasPerm}\n`;
-
-      this.output += '7. 测试 requestPermission()...\n';
-      const reqPerm = await Shizuku.requestPermission(100);
-      this.output += `   requestPermission(): ${reqPerm}\n`;
-
-      this.output += '8. 测试 exec("id")...\n';
-      const idOut = await Shizuku.exec('id');
-      this.output += `   exec("id") 输出:\n${idOut.trim()}\n`;
-
-      this.output += '9. 测试 execWithResult("param get const.product.name")...\n';
-      const res = await Shizuku.execWithResult('param get const.product.name');
-      this.output += `   execWithResult(): ok=${res.ok}, exitCode=${res.exitCode}, output=${res.output.trim()}\n`;
-
-      this.output += '\n🎉 Shizuku 协议兼容性自测全部通过！\n';
-      this.loadGrants();
-    } catch (err) {
-      this.output += `❌ 测试失败: ${err}\n`;
-    } finally {
-      this.busy = false;
-    }
-  }
-
   // -------------------------------------------------------------------------
   // UI Builders
   // -------------------------------------------------------------------------
 
   @Builder
   buildConsoleTab() {
-    Scroll(this.pageScroller) {
-      Column({ space: 14 }) {
-        Text('Swai 系统控制台')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .width('100%')
-
-        Row() {
-          Text(this.connected
-            ? `状态：已连接 (uid 2000${this.debugPort > 0 ? ' · :' + this.debugPort : ''})`
-            : '状态：未开启或未连接开发者调试')
+    if (this.terminalFullscreen && this.connected) {
+      Column() {
+        Row({ space: 8 }) {
+          Text('终端输出')
             .fontSize(14)
-            .layoutWeight(1)
-            .fontColor(this.connected ? '#0a7d28' : '#b45309')
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#f8fafc')
 
-          Button(this.connected ? '调试状态' : '配置向导')
+          Blank()
+
+          Button('复制')
             .fontSize(12)
             .height(28)
-            .backgroundColor(this.connected ? '#f0fdf4' : '#fffbeb')
-            .fontColor(this.connected ? '#15803d' : '#b45309')
-            .border({ width: 1, color: this.connected ? '#bbf7d0' : '#fde68a' })
-            .borderRadius(8)
-            .onClick(() => {
-              this.isDebugGuideOpen = true;
-            })
+            .backgroundColor('#1e293b')
+            .fontColor('#e2e8f0')
+            .border({ width: 1, color: '#334155' })
+            .borderRadius(6)
+            .onClick(() => { this.copyOutput(); })
+
+          Button('清屏')
+            .fontSize(12)
+            .height(28)
+            .backgroundColor('#1e293b')
+            .fontColor('#e2e8f0')
+            .border({ width: 1, color: '#334155' })
+            .borderRadius(6)
+            .onClick(() => { this.clearOutput(); })
+
+          Button('退出全屏')
+            .fontSize(12)
+            .height(28)
+            .backgroundColor('#0284c7')
+            .fontColor('#ffffff')
+            .borderRadius(6)
+            .onClick(() => { this.terminalFullscreen = false; })
         }
         .width('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .backgroundColor('#1e293b')
         .alignItems(VerticalAlign.Center)
 
-        if (!this.connected) {
-          Column({ space: 10 }) {
-            Button('打开开发者调试引导向导', { type: ButtonType.Normal })
-              .height(40)
+        Scroll(this.consoleScroller) {
+          Scroll(this.consoleHScroller) {
+            Text(this.output.length > 0 ? this.output : '(暂无输出，输入命令后点击「执行」)')
+              .fontSize(12)
+              .fontFamily('monospace')
+              .fontColor(this.output.length > 0 ? '#38bdf8' : '#64748b')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Auto)
+          .align(Alignment.TopStart)
+        }
+        .scrollable(ScrollDirection.Vertical)
+        .layoutWeight(1)
+        .width('100%')
+        .padding(12)
+        .backgroundColor('#0f172a')
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+        .align(Alignment.TopStart)
+
+        Row({ space: 8 }) {
+          TextInput({ text: this.command, placeholder: '输入 shell 命令' })
+            .layoutWeight(1)
+            .height(38)
+            .fontSize(13)
+            .fontColor('#f8fafc')
+            .placeholderColor('#64748b')
+            .backgroundColor('#0f172a')
+            .border({ width: 1, color: '#334155' })
+            .borderRadius(8)
+            .cancelButton({
+              style: CancelButtonStyle.INPUT,
+              icon: { size: 16, color: '#94a3b8' }
+            })
+            .onChange((value: string) => { this.command = value; })
+            .onSubmit(() => {
+              if (!this.busy) {
+                this.run();
+              }
+            })
+
+          if (this.busy) {
+            Button('停止')
+              .height(38)
+              .fontSize(13)
+              .backgroundColor('#ef4444')
+              .fontColor('#ffffff')
               .borderRadius(8)
+              .onClick(() => { this.stop(); })
+          } else {
+            Button('执行')
+              .height(38)
+              .fontSize(13)
               .backgroundColor('#0284c7')
               .fontColor('#ffffff')
+              .borderRadius(8)
+              .onClick(() => { this.run(); })
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        .backgroundColor('#1e293b')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor('#0f172a')
+    } else {
+      Scroll(this.pageScroller) {
+        Column({ space: 14 }) {
+          Text('Swai 系统控制台')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .width('100%')
+
+          Row() {
+            Text(this.connected
+              ? `状态：已连接 (uid 2000${this.debugPort > 0 ? ' · :' + this.debugPort : ''})`
+              : '状态：未开启或未连接开发者调试')
+              .fontSize(14)
+              .layoutWeight(1)
+              .fontColor(this.connected ? '#0a7d28' : '#b45309')
+
+            Button(this.connected ? '调试状态' : '配置向导')
+              .fontSize(12)
+              .height(28)
+              .backgroundColor(this.connected ? '#f0fdf4' : '#fffbeb')
+              .fontColor(this.connected ? '#15803d' : '#b45309')
+              .border({ width: 1, color: this.connected ? '#bbf7d0' : '#fde68a' })
+              .borderRadius(8)
               .onClick(() => {
                 this.isDebugGuideOpen = true;
               })
-              .width('100%')
-
-            Text('第 1 步：在「设置 → 系统 → 开发者选项」中开启「无线调试」。')
-              .fontSize(13)
-              .width('100%')
-            Text('第 2 步：App 会自动查找设备上的调试服务；也可以把开发者选项里显示的端口填到下面。')
-              .fontSize(13)
-              .width('100%')
-            Text('第 3 步：点击连接。设备会弹出「允许调试」的对话框，请选择「始终允许」。')
-              .fontSize(13)
-              .width('100%')
-
-            Button('自动发现并连接')
-              .enabled(!this.busy)
-              .backgroundColor('#f0f9ff')
-              .fontColor('#0284c7')
-              .border({ width: 1, color: '#bae6fd' })
-              .onClick(() => { this.discover(); })
-              .width('100%')
-
-            TextInput({ text: this.host, placeholder: '127.0.0.1' })
-              .onChange((value: string) => { this.host = value; })
-              .width('100%')
-            TextInput({ text: this.port, placeholder: '开发者选项中的 5 位端口' })
-              .type(InputType.Number)
-              .onChange((value: string) => { this.port = value; })
-              .width('100%')
-
-            Button('使用端口连接')
-              .enabled(!this.busy)
-              .backgroundColor('#0f766e')
-              .fontColor('#ffffff')
-              .onClick(() => { this.connect(); })
-              .width('100%')
           }
-          .padding(14)
-          .backgroundColor('#ffffff')
-          .borderRadius(10)
-          .border({ width: 1, color: '#e2e8f0' })
           .width('100%')
-        } else {
-          Column({ space: 10 }) {
-            Text('命令以 uid 2000 (shell) 运行，SELinux 上下文 u:r:shell:s0。')
-              .fontSize(13)
-              .fontColor('#475569')
-              .width('100%')
+          .alignItems(VerticalAlign.Center)
 
-            TextInput({ text: this.command, placeholder: '输入 shell 命令，例如 top -n 1, id' })
-              .onChange((value: string) => { this.command = value; })
-              .width('100%')
+          if (!this.connected) {
+            Column({ space: 10 }) {
+              Button('打开开发者调试引导向导', { type: ButtonType.Normal })
+                .height(40)
+                .borderRadius(8)
+                .backgroundColor('#0284c7')
+                .fontColor('#ffffff')
+                .onClick(() => {
+                  this.isDebugGuideOpen = true;
+                })
+                .width('100%')
 
-            // Preset command shortcuts
-            Scroll() {
-              Row({ space: 8 }) {
-                Button('id')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#e2e8f0')
-                  .fontColor('#1e293b')
-                  .onClick(() => {
-                    this.command = 'id';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('id');
-                    }
-                  })
-                Button('top (快照)')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#e2e8f0')
-                  .fontColor('#1e293b')
-                  .onClick(() => {
-                    this.command = 'top -b -n 1';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('top -b -n 1');
-                    }
-                  })
-                Button('top (动态)')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#fef3c7')
-                  .fontColor('#92400e')
-                  .onClick(() => {
-                    this.command = 'top';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('top');
-                    }
-                  })
-                Button('ping 127.0.0.1')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#e2e8f0')
-                  .fontColor('#1e293b')
-                  .onClick(() => {
-                    this.command = 'ping -c 3 127.0.0.1';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('ping -c 3 127.0.0.1');
-                    }
-                  })
-                Button('ps -ef')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#e2e8f0')
-                  .fontColor('#1e293b')
-                  .onClick(() => {
-                    this.command = 'ps -ef | head -n 30';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('ps -ef | head -n 30');
-                    }
-                  })
-                Button('getprop')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#e2e8f0')
-                  .fontColor('#1e293b')
-                  .onClick(() => {
-                    this.command = 'param get | head -n 25';
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand('param get | head -n 25');
-                    }
-                  })
-                Button('HiSH/Linux 诊断')
-                  .fontSize(12)
-                  .height(28)
-                  .backgroundColor('#dbeafe')
-                  .fontColor('#1e40af')
-                  .onClick(() => {
-                    const diagCmd = 'uname -a; cat /proc/version 2>/dev/null; toybox --help | head -n 3';
-                    this.command = diagCmd;
-                    if (this.terminalMode === 'xterm') {
-                      TerminalController.getInstance().runCommand(diagCmd);
-                    }
-                  })
-              }
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .width('100%')
-
-            // Execution / Abort and Clear buttons
-            Row({ space: 10 }) {
-              if (this.busy) {
-                Button('停止 (Ctrl+C)')
-                  .backgroundColor('#ef4444')
-                  .fontColor('#ffffff')
-                  .layoutWeight(1)
-                  .onClick(() => { this.stop(); })
-              } else {
-                Button('执行')
-                  .backgroundColor('#0284c7')
-                  .fontColor('#ffffff')
-                  .layoutWeight(1)
-                  .onClick(() => { this.run(); })
-              }
-
-              Button('清屏')
-                .backgroundColor('#f1f5f9')
-                .fontColor('#475569')
-                .border({ width: 1, color: '#cbd5e1' })
-                .onClick(() => { this.clearOutput(); })
-            }
-            .width('100%')
-
-            // Terminal output title bar & Mode selector
-            Row() {
-              Text('终端输出')
+              Text('第 1 步：在「设置 → 系统 → 开发者选项」中开启「无线调试」。')
                 .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#334155')
+                .width('100%')
+              Text('第 2 步：App 会自动查找设备上的调试服务；也可以把开发者选项里显示的端口填到下面。')
+                .fontSize(13)
+                .width('100%')
+              Text('第 3 步：点击连接。设备会弹出「允许调试」的对话框，请选择「始终允许」。')
+                .fontSize(13)
+                .width('100%')
 
-              Blank()
+              Button('自动发现并连接')
+                .enabled(!this.busy)
+                .backgroundColor('#f0f9ff')
+                .fontColor('#0284c7')
+                .border({ width: 1, color: '#bae6fd' })
+                .onClick(() => { this.discover(); })
+                .width('100%')
 
-              // Mode toggle: xterm vs text
-              Row({ space: 6 }) {
-                Button('xterm 仿真 (HiSH)')
-                  .fontSize(11)
-                  .height(24)
-                  .backgroundColor(this.terminalMode === 'xterm' ? '#0284c7' : '#f1f5f9')
-                  .fontColor(this.terminalMode === 'xterm' ? '#ffffff' : '#64748b')
-                  .borderRadius(4)
-                  .onClick(() => { this.terminalMode = 'xterm'; })
+              TextInput({ text: this.host, placeholder: '127.0.0.1' })
+                .onChange((value: string) => { this.host = value; })
+                .width('100%')
+              TextInput({ text: this.port, placeholder: '开发者选项中的 5 位端口' })
+                .type(InputType.Number)
+                .onChange((value: string) => { this.port = value; })
+                .width('100%')
 
-                Button('经典纯文本')
-                  .fontSize(11)
-                  .height(24)
-                  .backgroundColor(this.terminalMode === 'text' ? '#0284c7' : '#f1f5f9')
-                  .fontColor(this.terminalMode === 'text' ? '#ffffff' : '#64748b')
-                  .borderRadius(4)
-                  .onClick(() => { this.terminalMode = 'text'; })
-
-                Button(this.terminalFullscreen ? '收起' : '全屏')
-                  .fontSize(11)
-                  .height(24)
-                  .backgroundColor('#334155')
-                  .fontColor('#f8fafc')
-                  .borderRadius(4)
-                  .onClick(() => { this.terminalFullscreen = !this.terminalFullscreen; })
-              }
+              Button('使用端口连接')
+                .enabled(!this.busy)
+                .backgroundColor('#0f766e')
+                .fontColor('#ffffff')
+                .onClick(() => { this.connect(); })
+                .width('100%')
             }
+            .padding(14)
+            .backgroundColor('#ffffff')
+            .borderRadius(10)
+            .border({ width: 1, color: '#e2e8f0' })
             .width('100%')
-            .margin({ top: 4 })
+          } else {
+            Column({ space: 10 }) {
+              Text('命令以 uid 2000 (shell) 运行，SELinux 上下文 u:r:shell:s0。')
+                .fontSize(13)
+                .fontColor('#475569')
+                .width('100%')
 
-            if (this.terminalMode === 'xterm') {
-              Column() {
-                WebTerminalView({ isConnected: this.connected })
+              TextInput({ text: this.command, placeholder: '输入 shell 命令，例如 top -n 1, id' })
+                .cancelButton({
+                  style: CancelButtonStyle.INPUT,
+                  icon: { size: 16, color: '#94a3b8' }
+                })
+                .onChange((value: string) => { this.command = value; })
+                .onSubmit(() => {
+                  if (!this.busy) {
+                    this.run();
+                  }
+                })
+                .width('100%')
+
+              // Execution / Abort and Clear buttons
+              Row({ space: 10 }) {
+                if (this.busy) {
+                  Button('停止 (Ctrl+C)')
+                    .backgroundColor('#ef4444')
+                    .fontColor('#ffffff')
+                    .layoutWeight(1)
+                    .onClick(() => { this.stop(); })
+                } else {
+                  Button('执行')
+                    .backgroundColor('#0284c7')
+                    .fontColor('#ffffff')
+                    .layoutWeight(1)
+                    .onClick(() => { this.run(); })
+                }
+
+                Button('清屏')
+                  .backgroundColor('#f1f5f9')
+                  .fontColor('#475569')
+                  .border({ width: 1, color: '#cbd5e1' })
+                  .onClick(() => { this.clearOutput(); })
               }
-              .height(this.terminalFullscreen ? 500 : 320)
               .width('100%')
-            } else {
+
+              // Terminal output title bar
+              Row() {
+                Text('终端输出')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#334155')
+
+                Blank()
+
+                Row({ space: 6 }) {
+                  Button('复制')
+                    .fontSize(11)
+                    .height(24)
+                    .backgroundColor('#f1f5f9')
+                    .fontColor('#334155')
+                    .border({ width: 1, color: '#cbd5e1' })
+                    .borderRadius(4)
+                    .onClick(() => { this.copyOutput(); })
+
+                  Button('全屏')
+                    .fontSize(11)
+                    .height(24)
+                    .backgroundColor('#334155')
+                    .fontColor('#f8fafc')
+                    .borderRadius(4)
+                    .onClick(() => { this.terminalFullscreen = true; })
+                }
+              }
+              .width('100%')
+              .margin({ top: 4 })
+
               // Dedicated scrollable terminal view supporting both vertical and horizontal scrolling
               Scroll(this.consoleScroller) {
                 Scroll(this.consoleHScroller) {
@@ -2524,7 +2476,7 @@ struct Index {
                 .align(Alignment.TopStart)
               }
               .scrollable(ScrollDirection.Vertical)
-              .height(this.terminalFullscreen ? 500 : 280)
+              .height(340)
               .width('100%')
               .padding(10)
               .backgroundColor('#0f172a')
@@ -2534,116 +2486,82 @@ struct Index {
               .edgeEffect(EdgeEffect.Spring)
               .align(Alignment.TopStart)
             }
-
-            // Shizuku protocol compatibility card
-            Column({ space: 8 }) {
-              Row() {
-                Text('Shizuku 协议兼容服务')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor('#0f172a')
-                Blank()
-                Text('● 正在运行 (v1)')
-                  .fontSize(12)
-                  .fontColor('#10b981')
-              }
-              .width('100%')
-
-              Text('对标 Android Shizuku，通过 OpenHarmony RPC 对外发布 IShellBridgeService，任何鸿蒙 App 引入客户端 SDK 即可免 Root 提权运行 shell 命令。')
-                .fontSize(11)
-                .fontColor('#64748b')
-                .width('100%')
-
-              Button('运行 Shizuku SDK 兼容性自测')
-                .fontSize(12)
-                .height(30)
-                .backgroundColor('#3b82f6')
-                .fontColor('#ffffff')
-                .enabled(!this.busy)
-                .onClick(() => { this.testShizukuSdk(); })
-            }
-            .padding(10)
-            .backgroundColor('#f8fafc')
-            .borderRadius(8)
-            .border({ width: 1, color: '#e2e8f0' })
-            .width('100%')
-            .margin({ top: 4 })
-          }
-          .padding(14)
-          .backgroundColor('#ffffff')
-          .borderRadius(10)
-          .border({ width: 1, color: '#e2e8f0' })
-          .width('100%')
-        }
-
-        if (this.message.length > 0) {
-          Text(this.message)
-            .fontSize(13)
-            .width('100%')
-            .fontColor('#64748b')
-        }
-
-        Text('已授权的应用')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .width('100%')
-          .margin({ top: 8 })
-
-        if (this.grants.length === 0) {
-          Text('还没有应用被授权。')
-            .fontSize(13)
-            .fontColor('#8a8a8a')
-            .width('100%')
-        } else {
-          ForEach(this.grants, (entry: GrantEntry) => {
-            Row() {
-              Column({ space: 2 }) {
-                Text(entry.bundleName)
-                  .fontSize(13)
-                  .width('100%')
-                Text(new Date(entry.grantedAt).toLocaleString())
-                  .fontSize(11)
-                  .fontColor('#8a8a8a')
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Button('撤销')
-                .fontSize(12)
-                .onClick(() => {
-                  this.revoke(entry.bundleName);
-                })
-            }
-            .width('100%')
-            .padding(10)
+            .padding(14)
             .backgroundColor('#ffffff')
-            .borderRadius(8)
+            .borderRadius(10)
             .border({ width: 1, color: '#e2e8f0' })
-          }, (entry: GrantEntry) => entry.bundleName)
-        }
+            .width('100%')
+          }
 
-        if (this.publicKey.length > 0) {
-          Text('客户端公钥（设备据此记住本应用）')
-            .fontSize(13)
+          if (this.message.length > 0) {
+            Text(this.message)
+              .fontSize(13)
+              .width('100%')
+              .fontColor('#64748b')
+          }
+
+          Text('已授权的应用')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
             .width('100%')
             .margin({ top: 8 })
-          Text(this.publicKey)
-            .fontSize(10)
-            .width('100%')
-            .maxLines(4)
-            .fontColor('#8a8a8a')
-            .copyOption(CopyOptions.LocalDevice)
+
+          if (this.grants.length === 0) {
+            Text('还没有应用被授权。')
+              .fontSize(13)
+              .fontColor('#8a8a8a')
+              .width('100%')
+          } else {
+            ForEach(this.grants, (entry: GrantEntry) => {
+              Row() {
+                Column({ space: 2 }) {
+                  Text(entry.bundleName)
+                    .fontSize(13)
+                    .width('100%')
+                  Text(new Date(entry.grantedAt).toLocaleString())
+                    .fontSize(11)
+                    .fontColor('#8a8a8a')
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Button('撤销')
+                  .fontSize(12)
+                  .onClick(() => {
+                    this.revoke(entry.bundleName);
+                  })
+              }
+              .width('100%')
+              .padding(10)
+              .backgroundColor('#ffffff')
+              .borderRadius(8)
+              .border({ width: 1, color: '#e2e8f0' })
+            }, (entry: GrantEntry) => entry.bundleName)
+          }
+
+          if (this.publicKey.length > 0) {
+            Text('客户端公钥（设备据此记住本应用）')
+              .fontSize(13)
+              .width('100%')
+              .margin({ top: 8 })
+            Text(this.publicKey)
+              .fontSize(10)
+              .width('100%')
+              .maxLines(4)
+              .fontColor('#8a8a8a')
+              .copyOption(CopyOptions.LocalDevice)
+          }
         }
+        .width('100%')
+        .padding(16)
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding(16)
-      .alignItems(HorizontalAlign.Start)
+      .height('100%')
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring)
+      .backgroundColor('#f8fafc')
     }
-    .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Auto)
-    .edgeEffect(EdgeEffect.Spring)
-    .backgroundColor('#f8fafc')
   }
 
   @Builder
