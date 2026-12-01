@@ -7,12 +7,13 @@
 **面向 HarmonyOS NEXT 的端侧个人智能体助手与系统自动化平台**  
 *Next-Generation Personal AI Agent & System Automation Platform for HarmonyOS NEXT*
 
+[![Website](https://img.shields.io/badge/Website-shuwei--ai.github.io%2Fswai-0A59F7?style=flat-square)](https://shuwei-ai.github.io/swai/)
 [![Release](https://img.shields.io/github/v/release/shuwei-ai/swai?style=flat-square&color=0A59F7&label=Release)](https://github.com/shuwei-ai/swai/releases)
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-NEXT%205.0%2B-0A59F7?style=flat-square&logo=huawei)](https://developer.huawei.com)
 [![Architecture](https://img.shields.io/badge/Runtime-In--Process%20DSH%20Harness-4F46E5?style=flat-square)](#-系统架构-architecture)
 [![License](https://img.shields.io/badge/License-Apache%202.0-0F766E?style=flat-square)](LICENSE)
 
-[快速开始](#-快速开始-getting-started) · [界面预览](#-界面预览-screenshots) · [系统架构](#-系统架构-architecture) · [跨应用自动化配置](#-跨应用控制与自动化配置-cross-app-automation-setup) · [下载 Release](https://github.com/shuwei-ai/swai/releases)
+[产品官网](https://shuwei-ai.github.io/swai/) · [快速开始](#-快速开始-getting-started) · [界面预览](#-界面预览-screenshots) · [系统架构](#-系统架构-architecture) · [跨应用自动化配置](#-跨应用控制与自动化配置-cross-app-automation-setup) · [下载 Release](https://github.com/shuwei-ai/swai/releases)
 
 </div>
 

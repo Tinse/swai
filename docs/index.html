@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swai · 面向 HarmonyOS NEXT 的端侧个人智能体</title>
+  <meta name="description" content="Swai 是面向 HarmonyOS NEXT 的开源端侧个人智能体与系统自动化平台，内置 DeepSeek Harness、Python 3.13 / Node.js 离线沙箱与免 Root 跨应用协同能力。" />
+  <link rel="icon" type="image/png" href="images/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="images/logo.png" alt="Swai" width="30" height="30" />
+        <span>Swai</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav">菜单</button>
+      <nav aria-label="主导航">
+        <ul class="nav-links" id="primary-nav">
+          <li><a href="#experience">交互体验</a></li>
+          <li><a href="#capabilities">核心能力</a></li>
+          <li><a href="#architecture">系统架构</a></li>
+          <li><a href="#quickstart">快速开始</a></li>
+          <li><a href="https://github.com/shuwei-ai/swai" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <h1>把个人智能体装进鸿蒙手机</h1>
+          <p class="hero-sub">在 HarmonyOS NEXT 端侧原生运行 DeepSeek Harness 与双语言沙箱，免 Root 实现跨应用自动化，数据全程不离机。</p>
+          <div class="hero-cta-wrap">
+            <a class="primary-cta" href="https://github.com/shuwei-ai/swai/releases/latest" target="_blank" rel="noopener noreferrer">
+              下载 v1.0.1 未签名包
+              <span aria-hidden="true">→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="stage-wrap" id="experience">
+          <div class="stage-toolbar">
+            <div class="segmented-control" role="tablist" aria-label="界面预览切换">
+              <button class="seg-tab" type="button" role="tab" aria-selected="true" data-stage-tab="workspace">智能体工作区</button>
+              <button class="seg-tab" type="button" role="tab" aria-selected="false" data-stage-tab="drawer">侧边控制中心</button>
+            </div>
+          </div>
+
+          <div class="stage-grid">
+            <div class="stage-phones">
+              <div class="phone-frame" data-phone="workspace" title="查看智能体工作区">
+                <img src="images/workspace-selector.jpg" alt="Swai 智能体首页与工作区选择界面" />
+              </div>
+              <div class="phone-frame is-secondary" data-phone="drawer" title="查看侧边控制中心">
+                <img src="images/side-drawer.jpg" alt="Swai 侧边导航抽屉与运行状态界面" />
+              </div>
+            </div>
+
+            <div class="stage-details">
+              <h2 id="stage-title">端侧智能体与多工作区管理</h2>
+              <p id="stage-desc">在手机本地直接运行 DeepSeek Harness，实时查看完整推理与工具调用过程，随时浏览目录或新建独立工作区。</p>
+              <ul class="stage-points" id="stage-points">
+                <li><strong>执行引擎</strong><span>进程内 libnode.so + Python 3.13</span></li>
+                <li><strong>工作区隔离</strong><span>沙箱默认工作区与自定义目录创建</span></li>
+                <li><strong>交互形态</strong><span>流式思考链与文件资源实时预览</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2>为真实端侧执行而生</h2>
+          <p>不只是对话窗口。Swai 将推理编排、代码沙箱与系统级操作通道融为一体，让手机自己完成多步骤复杂任务。</p>
+        </div>
+
+        <div class="capabilities-grid reveal">
+          <article class="capability-item">
+            <h3>进程内原生智能体引擎</h3>
+            <p>深度集成 DeepSeek Harness 运行时，支持完整思考链实时透传、自主工具调用与多工作区持久化管理，无需外部代理服务器。</p>
+          </article>
+
+          <article class="capability-item">
+            <h3>画中画悬浮与思考胶囊</h3>
+            <p>支持全屏对话、画中画浏览器悬浮窗与边缘微型思考胶囊自由切换，1:1 手势拖拽磁吸贴边，多任务并行零打扰。</p>
+          </article>
+
+          <article class="capability-item">
+            <h3>免 Root 跨应用自动化</h3>
+            <p>基于鸿蒙系统原生无线调试建立本地特权桥接，安全调度 UI 元素解析、模拟点击、网页抓取与微信公众号自动排版。</p>
+          </article>
+
+          <article class="capability-item">
+            <h3>离线双语言沙箱与隐私守护</h3>
+            <p>内置 Node.js 与 CPython 3.13 轻量执行环境及独立 Shell 终端，工作区文件与任务上下文留在本地设备，全流程 Apache-2.0 开源。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="arch-section" id="architecture">
+      <div class="container">
+        <div class="arch-header reveal">
+          <div>
+            <h2>三层端侧协同架构</h2>
+            <p>从 ArkUI 交互界面到 NDK 原生桥接，全链路运行在 HarmonyOS NEXT 单应用沙箱与受控本地通道中。</p>
+          </div>
+          <div class="segmented-control segmented-control--dark" role="tablist" aria-label="架构层级说明">
+            <button class="seg-tab" type="button" role="tab" aria-selected="true" data-arch-tab="all">全景架构</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="ui">UI 交互层</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="runtime">核心运行时</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="system">系统执行底座</button>
+          </div>
+        </div>
+
+        <div class="arch-canvas reveal">
+          <img src="images/architecture.svg" alt="Swai 三层端侧协同架构图" />
+        </div>
+
+        <div class="arch-detail-bar reveal">
+          <h3 id="arch-detail-title">三层解耦，全链路留在设备本地</h3>
+          <p id="arch-detail-desc">上层由 ArkUI 与 ArkWeb 提供原生交互和画中画体验，中层在单进程内承载 DeepSeek Harness、ToolBridge 与双语言沙箱，底层通过 HarmonyOS NDK 与本地无线调试通道安全调用系统能力。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2>三分钟部署到你的鸿蒙设备</h2>
+          <p>支持直接下载预编译未签名 HAP 自行签名安装，或克隆仓库通过 DevEco Studio 5.0+ 本地编译打包。</p>
+        </div>
+
+        <div class="deploy-grid reveal">
+          <div>
+            <div class="code-panel">
+              <div class="code-panel-bar">
+                <span>源码编译与安装（HarmonyOS NEXT API 12+）</span>
+                <button class="copy-btn" type="button" id="copy-cli-btn">复制命令</button>
+              </div>
+              <pre><code id="cli-code"><span class="code-comment"># 1. 克隆仓库并拉取运行时依赖（libnode.so / dsh-runtime）</span>
+git clone https://github.com/shuwei-ai/swai.git
+cd swai
+node tools/fetch_deps.mjs
+
+<span class="code-comment"># 2. 在 DevEco Studio 生成本地调试签名后编译安装</span>
+./tools/install.sh</code></pre>
+            </div>
+
+            <div class="release-row">
+              <div class="release-meta">已发布 v1.0.1 未签名 HAP（arm64-v8a，支持自有证书签名安装）</div>
+              <a class="primary-cta" href="https://github.com/shuwei-ai/swai/releases" target="_blank" rel="noopener noreferrer">查看全部 Release</a>
+            </div>
+          </div>
+
+          <ol class="setup-steps">
+            <li>
+              <div>
+                <h3>开启开发者选项与无线调试</h3>
+                <p>打开系统「设置 → 关于手机」连续点击版本号激活开发者选项，随后在开发者选项中开启「无线调试」。</p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>连接本地调试服务</h3>
+                <p>打开 Swai 左侧抽屉进入「开发者调试」或「Shell 终端」，自动扫描端口或手动填入端口发起连接。</p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>授予始终允许</h3>
+                <p>首次连接时在系统弹出的「允许无线调试」提示框中勾选「始终允许」，后续即可自动恢复通道。</p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>授权存储并开始任务</h3>
+                <p>按系统弹窗授予 Download 与 Documents 读写权限，即可在本地工作区与跨应用任务中畅享完整自动化能力。</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Swai · 枢维智能 · Apache-2.0 开源协议</span>
+      <div class="footer-links">
+        <a href="https://github.com/shuwei-ai/swai" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <a href="https://github.com/shuwei-ai/swai/releases" target="_blank" rel="noopener noreferrer">版本发布</a>
+        <a href="https://github.com/shuwei-ai/swai/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源协议</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
