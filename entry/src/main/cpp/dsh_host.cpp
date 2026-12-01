@@ -300,6 +300,9 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     "- insert:\n"
                     "    - id: swai-tools\n"
                     "      name: \"%s\"\n"
+                    "- id: workspace-controller\n"
+                    "  config:\n"
+                    "    documentsDirectory: \"%s\"\n"
                     "- id: otel\n"
                     "  disabled: true\n"
                     "- id: session-telemetry-otel\n"
@@ -344,8 +347,6 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     "  disabled: true\n"
                     "- id: ui-message-feedback\n"
                     "  disabled: true\n"
-                    "- id: directory-picker\n"
-                    "  disabled: true\n"
                     "- id: ui-shortcuts\n"
                     "  disabled: true\n"
                     "- id: ui-sidebar-terminal\n"
@@ -386,7 +387,8 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     "  disabled: true\n"
                     "- id: ui-session-panel\n"
                     "  disabled: true\n",
-                    tools_mjs.c_str());
+                    tools_mjs.c_str(),
+                    options.workspace_root.c_str());
                 fclose(hpf);
             }
         }

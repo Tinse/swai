@@ -514,6 +514,9 @@ struct Index {
   }
 
   onPageShow(): void {
+    if (this.context !== undefined) {
+      AgentWorkspace.getInstance().requestStoragePermissionsOnce(this.context);
+    }
     this.triggerForegroundRecheckIfNeeded();
   }
 
@@ -1006,8 +1009,15 @@ struct Index {
     this.previewTextContent = '';
   }
 
-  private exportFileToDownload(filePath: string): void {
+  private async exportFileToDownload(filePath: string): Promise<void> {
     try {
+      if (this.context !== undefined) {
+        const granted = await AgentWorkspace.getInstance().requestStoragePermissionsFromUser(this.context);
+        if (!granted) {
+          promptAction.showToast({ message: '未获得系统下载目录读写权限', duration: 2000 });
+          return;
+        }
+      }
       const srcPath = filePath.startsWith('file://') ? filePath.substring(7) : filePath;
       if (!fs.accessSync(srcPath)) {
         promptAction.showToast({ message: '源文件不存在', duration: 1500 });

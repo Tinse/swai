@@ -22,6 +22,23 @@
 
 ---
 
+## 🖼️ 界面预览 (Screenshots)
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/workspace-selector.jpg" alt="DSH 智能体首页与工作区选择" width="280" /><br />
+      <sub>DSH 智能体首页与工作区管理</sub>
+    </td>
+    <td align="center">
+      <img src="docs/images/side-drawer.jpg" alt="侧边导航抽屉与运行调试状态" width="280" /><br />
+      <sub>侧边导航抽屉与后台保活 / 调试状态</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 📱 核心功能特性 (Key Features)
 
 ### 1. DSH 原生智能体运行时

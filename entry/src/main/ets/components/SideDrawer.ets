@@ -7,6 +7,7 @@
  */
 
 import hilog from '@ohos.hilog';
+import { common, Want } from '@kit.AbilityKit';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { BackgroundKeepAliveManager, KeepAliveMode } from '../service/BackgroundKeepAliveManager';
@@ -81,6 +82,25 @@ export struct SideDrawer {
 
   private getDebugSummary(): DebugPhaseUiCopy {
     return getDebugPhaseSummary(this.getEffectivePhase(), this.debugPort);
+  }
+
+  private openExternalBrowser(url: string): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (!ctx) {
+      hilog.warn(0x3F00, 'SideDrawer', 'openExternalBrowser: host context unavailable');
+      return;
+    }
+    ctx.openLink(url, { appLinkingOnly: false }).catch((openErr: Object) => {
+      hilog.warn(0x3F00, 'SideDrawer', 'openLink failed, falling back to startAbility: %{public}s', JSON.stringify(openErr));
+      const want: Want = {
+        action: 'ohos.want.action.viewData',
+        entities: ['entity.system.browsable'],
+        uri: url
+      };
+      ctx.startAbility(want).catch((startErr: Object) => {
+        hilog.warn(0x3F00, 'SideDrawer', 'startAbility external browser failed: %{public}s', JSON.stringify(startErr));
+      });
+    });
   }
 
   private getStatusDotColor(): ResourceColor {
@@ -530,27 +550,6 @@ export struct SideDrawer {
           .onClick(() => {
             this.isAboutOpen = true;
           })
-
-          Blank()
-
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.paperplane'))
-              .fontSize(15)
-              .fontColor([$r('sys.color.icon_secondary')])
-            Text('GitHub')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-          }
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(12)
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => {
-            this.activePage = 'browser';
-            if (this.onOpenUrl) {
-              this.onOpenUrl('https://github.com/shuwei-ai/swai');
-            }
-          })
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 8, bottom: 28 })
@@ -589,7 +588,7 @@ export struct SideDrawer {
                 .fontColor($r('sys.color.font_primary'))
                 .margin({ top: 4 })
 
-              Text('v1.0.0 · 枢维智能')
+              Text('v1.0.1 · 枢维智能')
                 .fontSize(12)
                 .fontColor($r('sys.color.font_secondary'))
             }
@@ -624,10 +623,7 @@ export struct SideDrawer {
               .clickEffect({ level: ClickEffectLevel.LIGHT })
               .onClick(() => {
                 this.isAboutOpen = false;
-                this.activePage = 'browser';
-                if (this.onOpenUrl) {
-                  this.onOpenUrl('https://github.com/shuwei-ai/swai');
-                }
+                this.openExternalBrowser('https://github.com/shuwei-ai/swai');
               })
 
               Divider()
@@ -664,10 +660,7 @@ export struct SideDrawer {
                 .fontColor($r('sys.color.font_primary'))
                 .onClick(() => {
                   this.isAboutOpen = false;
-                  this.activePage = 'browser';
-                  if (this.onOpenUrl) {
-                    this.onOpenUrl('https://github.com/shuwei-ai/swai');
-                  }
+                  this.openExternalBrowser('https://github.com/shuwei-ai/swai');
                 })
 
               Button('知道了')
