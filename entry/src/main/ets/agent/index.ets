@@ -28,6 +28,7 @@ export * from './tools/InspectImageTool';
 export * from './tools/RememberTool';
 export * from './tools/GoalTool';
 export * from './tools/CalendarTool';
+export * from './tools/PublicFileTool';
 export * from './utils/ImageEncoder';
 export * from './memory/MemoryStore';
 export * from './memory/LessonReflector';

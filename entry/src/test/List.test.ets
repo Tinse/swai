@@ -10,6 +10,7 @@ import inlineSpillAntiLoopTest from './InlineSpillAntiLoop.test';
 import terminalEnhancementTest from './TerminalEnhancement.test';
 import developerDebugGuideTest from './DeveloperDebugGuide.test';
 import calendarToolTest from './CalendarTool.test';
+import publicFileToolTest from './PublicFileTool.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -24,5 +25,6 @@ export default function testsuite() {
   terminalEnhancementTest();
   developerDebugGuideTest();
   calendarToolTest();
+  publicFileToolTest();
 }
 

@@ -1247,6 +1247,22 @@ export class ThinkingCapsuleManager {
       }
       return '正在管理系统日历';
     }
+    if (toolName === 'files') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string) : '';
+      if (action === 'save_to_gallery') {
+        return '正在保存图片/视频至系统图库';
+      }
+      if (action === 'write_text' || action === 'write_binary' || action === 'export_file' || action === 'save_as') {
+        return '正在导出文件至系统文件管理';
+      }
+      if (action === 'pick_files') {
+        return '正在选择系统文件导入工作区';
+      }
+      if (action === 'delete_file') {
+        return '正在清理公共目录文件';
+      }
+      return '正在访问系统公共文件目录';
+    }
     if (toolName === 'capture_screen') {
       return '正在截取并识别屏幕画面';
     }

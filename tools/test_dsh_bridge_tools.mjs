@@ -327,6 +327,7 @@ async function runTests() {
     assert.ok(promptSections[0].text().includes('ui_skill_save'));
     assert.ok(promptSections[0].text().includes('hmos_service'));
     assert.ok(promptSections[0].text().includes('hmos-calendar'));
+    assert.ok(promptSections[0].text().includes('hmos-files'));
 
     // Verify ui schema updates
     const uiTool = registered.get('ui');
@@ -486,6 +487,21 @@ async function runTests() {
     assert.equal(lastCalReq.args.action, 'add_event');
     assert.equal(lastCalReq.args.title, '架构评审会');
     assert.deepEqual(lastCalReq.args.reminder_minutes, [15]);
+
+    const filesWriteRes = await hmosServiceTool.execute({
+      service: 'files',
+      action: 'write_text',
+      params: {
+        path: 'notes/summary.md',
+        content: '# 公共目录测试'
+      }
+    }, {});
+    assert.equal(filesWriteRes.text, 'mock-ok:files');
+    const lastFilesReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastFilesReq.tool, 'files');
+    assert.equal(lastFilesReq.args.action, 'write_text');
+    assert.equal(lastFilesReq.args.path, 'notes/summary.md');
+    assert.equal(lastFilesReq.args.content, '# 公共目录测试');
 
     // 2. Patch auth token in staging to simulate SWAI_AUTH_BYPASS & verify real `dsh web` boot
     const authPath = path.join(staging, 'node_modules/@deepseek-ai/dsh-host-authentication-token/lib/index.js');
