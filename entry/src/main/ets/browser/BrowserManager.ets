@@ -162,6 +162,14 @@ export class BrowserManager {
     }
     this.cdpPort = port;
     try {
+      webview.WebCookieManager.putAcceptCookieEnabled(true);
+      webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+      hilog.info(DOMAIN, TAG, 'WebCookieManager first-party & third-party cookies enabled');
+    } catch (cookieErr) {
+      hilog.warn(DOMAIN, TAG, 'WebCookieManager cookie enable warning: %{public}s', JSON.stringify(cookieErr));
+    }
+
+    try {
       webview.WebviewController.setWebDebuggingAccess(true, this.cdpPort);
       hilog.info(DOMAIN, TAG, 'setWebDebuggingAccess(true, %{public}d) enabled', this.cdpPort);
       this.isInitialized = true;

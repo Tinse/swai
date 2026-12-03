@@ -4490,7 +4490,7 @@ struct Index {
         )
       }
 
-      // 3. Autonomous Draggable Floating Pip (Mika AgentPip Style)
+      // 3. Autonomous Draggable Floating Pip / DSH Right Browser Drawer
       BrowserFloatingPip()
 
       // 4. Sliding Side Navigation Drawer (Mika SideDrawer Style)

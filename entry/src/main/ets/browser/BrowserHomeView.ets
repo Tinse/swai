@@ -1,18 +1,14 @@
 /*
- * BrowserHomeView: Dedicated Browser Landing Page.
- * Styled after Mika's Browser Screen (matching user screenshots):
- * Features:
- * 1. Clean Top Bar with Back action and title.
- * 2. Capsule Search / URL bar with quick search suggestion.
- * 3. Favorite Sites Grid (微信公众平台, 开发者联盟, GitHub, Add).
- * 4. Recent Browsing History list with one-tap launch and clear.
+ * BrowserHomeView: DSH-styled Native Browser Landing Page.
+ * Uses HarmonyOS semantic colors (auto Light/Dark) and SymbolGlyph icons
+ * to match DSH's clean, restrained visual language.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 import promptAction from '@ohos.promptAction';
 import { BrowserManager } from './BrowserManager';
-import { BrowserPipState, FavoriteSiteItem, RecentPageItem, PipMode } from './BrowserPipState';
+import { BrowserPipState, FavoriteSiteItem, RecentPageItem } from './BrowserPipState';
 
 @Component
 export struct BrowserHomeView {
@@ -48,7 +44,9 @@ export struct BrowserHomeView {
 
   private async handleGoUrl(targetUrl: string): Promise<void> {
     let url = targetUrl.trim();
-    if (!url) return;
+    if (!url) {
+      return;
+    }
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       if (url.includes('.') && !url.includes(' ')) {
         url = 'https://' + url;
@@ -69,17 +67,19 @@ export struct BrowserHomeView {
 
   build() {
     Column() {
-      // 1. Top Bar
+      // 1. DSH-style Clean Top Bar
       Row() {
-        Button({ type: ButtonType.Circle }) {
-          Text('‹')
-            .fontSize(24)
-            .fontWeight(FontWeight.Regular)
-            .fontColor('#0f172a')
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.chevron_left'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.icon_primary')])
         }
-        .width(36)
-        .height(36)
-        .backgroundColor('#f8fafc')
+        .width(34)
+        .height(34)
+        .padding(0)
+        .borderRadius(8)
+        .backgroundColor(Color.Transparent)
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
         .onClick(() => {
           if (this.onBack) {
             this.onBack();
@@ -87,35 +87,37 @@ export struct BrowserHomeView {
         })
 
         Text('浏览器')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#0f172a')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center)
-          .margin({ right: 36 }) // Balance back button
+          .margin({ right: 34 })
       }
       .width('100%')
-      .padding({ top: 38, left: 12, right: 12, bottom: 6 })
+      .padding({ top: 38, left: 10, right: 10, bottom: 8 })
+      .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
       .alignItems(VerticalAlign.Center)
 
       // Scrollable Content
       Scroll() {
         Column({ space: 22 }) {
-          // 2. Search & URL Bar
+          // 2. Minimal Search & URL Bar
           Column({ space: 6 }) {
             Row() {
-              Text('🔍')
-                .fontSize(14)
-                .margin({ left: 14, right: 8 })
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(15)
+                .fontColor([$r('sys.color.icon_tertiary')])
+                .margin({ left: 12, right: 8 })
 
-              TextInput({ text: this.searchInput, placeholder: '搜索或输入网址' })
-                .placeholderColor('#94a3b8')
+              TextInput({ text: this.searchInput, placeholder: '输入 HTTP(S) 地址或搜索内容' })
+                .placeholderColor($r('sys.color.font_tertiary'))
                 .placeholderFont({ size: 14 })
                 .fontSize(14)
-                .fontColor('#0f172a')
-                .backgroundColor('transparent')
+                .fontColor($r('sys.color.font_primary'))
+                .backgroundColor(Color.Transparent)
                 .layoutWeight(1)
-                .height(44)
+                .height(42)
                 .onChange((value: string) => {
                   this.searchInput = value;
                 })
@@ -124,82 +126,77 @@ export struct BrowserHomeView {
                 })
 
               if (this.searchInput.length > 0) {
-                Button({ type: ButtonType.Circle }) {
-                  Text('×')
-                    .fontSize(14)
-                    .fontColor('#94a3b8')
+                Button({ type: ButtonType.Normal }) {
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(12)
+                    .fontColor([$r('sys.color.icon_tertiary')])
                 }
-                .width(24)
-                .height(24)
-                .backgroundColor('#f1f5f9')
-                .margin({ right: 10 })
+                .width(26)
+                .height(26)
+                .padding(0)
+                .borderRadius(7)
+                .backgroundColor(Color.Transparent)
+                .margin({ right: 6 })
                 .onClick(() => {
                   this.searchInput = '';
                 })
               }
             }
             .width('100%')
-            .height(46)
-            .backgroundColor('#f1f5f9')
-            .borderRadius(23)
-            .border({ width: 1, color: '#e2e8f0' })
-
-            Text('用必应搜索')
-              .fontSize(11)
-              .fontColor('#94a3b8')
-              .textAlign(TextAlign.Center)
-              .width('100%')
+            .height(42)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .borderRadius(10)
+            .border({ width: 0.5, color: $r('sys.color.comp_divider') })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4 })
+          .padding({ left: 16, right: 16, top: 14 })
 
           // 3. Favorite Sites Section (常用网站)
           Column({ space: 14 }) {
             Row() {
               Text('常用网站')
-                .fontSize(13)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#64748b')
+                .fontColor($r('sys.color.font_tertiary'))
 
               Blank()
 
               Text(this.isOrganizing ? '完成' : '整理')
-                .fontSize(13)
-                .fontColor('#0284c7')
+                .fontSize(12)
+                .fontColor($r('sys.color.icon_emphasize'))
                 .onClick(() => {
                   this.isOrganizing = !this.isOrganizing;
                 })
             }
             .width('100%')
 
-            // Sites Grid (4 items per row)
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
               ForEach(this.favoriteSites, (site: FavoriteSiteItem) => {
                 Column({ space: 8 }) {
                   Stack({ alignContent: Alignment.TopEnd }) {
                     Column() {
                       Text(site.iconText)
-                        .fontSize(18)
-                        .fontWeight(FontWeight.Bold)
+                        .fontSize(17)
+                        .fontWeight(FontWeight.Medium)
                         .fontColor('#ffffff')
                     }
-                    .width(54)
-                    .height(54)
+                    .width(50)
+                    .height(50)
                     .backgroundColor(site.iconBgColor)
-                    .borderRadius(16)
+                    .borderRadius(14)
                     .justifyContent(FlexAlign.Center)
                     .alignItems(HorizontalAlign.Center)
-                    .shadow({ radius: 6, color: 'rgba(0, 0, 0, 0.06)', offsetX: 0, offsetY: 2 })
 
                     if (this.isOrganizing) {
                       Button({ type: ButtonType.Circle }) {
-                        Text('×')
-                          .fontSize(11)
-                          .fontColor('#ffffff')
+                        SymbolGlyph($r('sys.symbol.xmark'))
+                          .fontSize(10)
+                          .fontColor(['#ffffff'])
                       }
                       .width(18)
                       .height(18)
-                      .backgroundColor('#ef4444')
+                      .padding(0)
+                      .backgroundColor($r('sys.color.alert'))
                       .offset({ x: 4, y: -4 })
                       .onClick(() => {
                         this.pipState.favoriteSites = this.pipState.favoriteSites.filter(s => s.id !== site.id);
@@ -210,7 +207,7 @@ export struct BrowserHomeView {
 
                   Text(site.title)
                     .fontSize(11)
-                    .fontColor('#334155')
+                    .fontColor($r('sys.color.font_secondary'))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .textAlign(TextAlign.Center)
@@ -219,6 +216,7 @@ export struct BrowserHomeView {
                 .width('25%')
                 .alignItems(HorizontalAlign.Center)
                 .margin({ bottom: 12 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
                 .onClick(() => {
                   if (!this.isOrganizing) {
                     this.handleGoUrl(site.url);
@@ -229,22 +227,21 @@ export struct BrowserHomeView {
               // Add Site Button
               Column({ space: 8 }) {
                 Column() {
-                  Text('+')
-                    .fontSize(22)
-                    .fontWeight(FontWeight.Regular)
-                    .fontColor('#94a3b8')
+                  SymbolGlyph($r('sys.symbol.plus'))
+                    .fontSize(18)
+                    .fontColor([$r('sys.color.icon_tertiary')])
                 }
-                .width(54)
-                .height(54)
-                .backgroundColor('#f8fafc')
-                .borderRadius(16)
-                .border({ width: 1, color: '#e2e8f0', style: BorderStyle.Dashed })
+                .width(50)
+                .height(50)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .borderRadius(14)
+                .border({ width: 0.5, color: $r('sys.color.comp_divider'), style: BorderStyle.Dashed })
                 .justifyContent(FlexAlign.Center)
                 .alignItems(HorizontalAlign.Center)
 
                 Text('添加')
                   .fontSize(11)
-                  .fontColor('#94a3b8')
+                  .fontColor($r('sys.color.font_tertiary'))
                   .textAlign(TextAlign.Center)
                   .width(68)
               }
@@ -264,16 +261,16 @@ export struct BrowserHomeView {
           Column({ space: 10 }) {
             Row() {
               Text('最近打开')
-                .fontSize(13)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#64748b')
+                .fontColor($r('sys.color.font_tertiary'))
 
               Blank()
 
               if (this.recentPages.length > 0) {
                 Text('清除')
-                  .fontSize(13)
-                  .fontColor('#0284c7')
+                  .fontSize(12)
+                  .fontColor($r('sys.color.icon_emphasize'))
                   .onClick(() => {
                     this.pipState.clearRecentPages();
                   })
@@ -282,27 +279,27 @@ export struct BrowserHomeView {
             .width('100%')
 
             if (this.recentPages.length === 0) {
-              Column({ space: 6 }) {
+              Column() {
                 Text('暂无最近打开的网页')
                   .fontSize(12)
-                  .fontColor('#94a3b8')
+                  .fontColor($r('sys.color.font_tertiary'))
               }
               .width('100%')
               .padding({ top: 20, bottom: 20 })
               .alignItems(HorizontalAlign.Center)
             } else {
-              Column({ space: 8 }) {
+              Column({ space: 6 }) {
                 ForEach(this.recentPages, (item: RecentPageItem) => {
-                  Row({ space: 12 }) {
-                    // Small site badge
+                  Row({ space: 10 }) {
                     Column() {
-                      Text('🌐')
-                        .fontSize(14)
+                      SymbolGlyph($r('sys.symbol.compass'))
+                        .fontSize(16)
+                        .fontColor([$r('sys.color.icon_secondary')])
                     }
-                    .width(36)
-                    .height(36)
-                    .backgroundColor('#f1f5f9')
-                    .borderRadius(10)
+                    .width(34)
+                    .height(34)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .borderRadius(8)
                     .justifyContent(FlexAlign.Center)
                     .alignItems(HorizontalAlign.Center)
 
@@ -310,13 +307,13 @@ export struct BrowserHomeView {
                       Text(item.title)
                         .fontSize(13)
                         .fontWeight(FontWeight.Medium)
-                        .fontColor('#0f172a')
+                        .fontColor($r('sys.color.font_primary'))
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                       Text(item.url)
                         .fontSize(11)
-                        .fontColor('#94a3b8')
+                        .fontColor($r('sys.color.font_tertiary'))
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                     }
@@ -325,14 +322,14 @@ export struct BrowserHomeView {
 
                     Text(item.timeLabel)
                       .fontSize(11)
-                      .fontColor('#94a3b8')
+                      .fontColor($r('sys.color.font_tertiary'))
                   }
                   .width('100%')
-                  .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                  .backgroundColor('#ffffff')
-                  .borderRadius(12)
-                  .border({ width: 1, color: '#f1f5f9' })
-                  .shadow({ radius: 4, color: 'rgba(0, 0, 0, 0.03)', offsetX: 0, offsetY: 1 })
+                  .padding({ left: 10, right: 10, top: 9, bottom: 9 })
+                  .backgroundColor($r('sys.color.comp_background_list_card'))
+                  .borderRadius(10)
+                  .border({ width: 0.5, color: $r('sys.color.comp_divider') })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT })
                   .onClick(() => {
                     this.handleGoUrl(item.url);
                   })
@@ -350,6 +347,6 @@ export struct BrowserHomeView {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#ffffff')
+    .backgroundColor($r('sys.color.background_primary'))
   }
 }

@@ -1,14 +1,13 @@
 /*
- * BrowserFloatingPip: Autonomous Picture-in-Picture Floating Window.
- * Inspired by Mika's AgentPip & PipPhysics architecture.
+ * BrowserFloatingPip: DSH-style Right-Side Sliding Browser Drawer + Mini PiP.
  *
- * Features:
- * 1. 1:1 real-time finger-following drag via PanGesture.
- * 2. Inertial snap-to-edge animation (left/right margin avoidance).
- * 3. Seamless transition between Mini monitoring mode and Expanded interactive mode.
- * 4. Glowing border states: Running (#22c55e) and Attention breathing (#f59e0b).
- * 5. Persistent ArkWeb viewport with CDP 9222 connectivity.
- * 6. Quick Close (×) button and smooth fade dismissal.
+ * Modes:
+ * - EXPANDED: Full-height right-side sliding drawer matching DSH's sidebar-browser
+ *   design (scrim backdrop, swipe-right to close, semantic Light/Dark surfaces,
+ *   SymbolGlyph controls, and one-tap shrink to Mini PiP).
+ * - MINI: Draggable corner Picture-in-Picture viewport with edge snapping and
+ *   running/attention glow border.
+ * - HIDDEN: Kept mounted off-screen so ArkWeb + CDP 9222 stay persistently alive.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -24,12 +23,18 @@ export struct BrowserFloatingPip {
   @State private pipMode: PipMode = PipMode.HIDDEN;
   @State private glowStatus: PipGlowStatus = PipGlowStatus.NORMAL;
   @State private hasActivated: boolean = false;
+  @State private currentTitle: string = '浏览器';
+  @State private cdpConnected: boolean = false;
 
-  // Window coordinates (in vp)
+  // Mini PiP window coordinates (in vp)
   @State private posX: number = 210;
   @State private posY: number = 440;
   @State private isDragging: boolean = false;
-  @State private attentionAlpha: number = 0.4;
+  @State private attentionAlpha: number = 1.0;
+
+  // Right-side Drawer animation state
+  @State private drawerDragOffsetX: number = 0;
+
   private startPosX: number = 210;
   private startPosY: number = 440;
 
@@ -44,14 +49,17 @@ export struct BrowserFloatingPip {
 
   aboutToAppear(): void {
     this.updateScreenDimensions();
+    this.currentTitle = this.browserManager.currentTitle || '浏览器';
+    this.cdpConnected = this.browserManager.cdpConnected;
     this.syncState();
 
     this.unsubscribe = this.pipState.subscribe(() => {
       this.syncState();
     });
 
-    // Default position: Bottom-Right above input bar
-    this.snapToEdge(this.screenWidthVp - 146, this.screenHeightVp - 330);
+    // Default Mini PiP dock position: Bottom-Right above input bar
+    this.posX = Math.max(12, this.screenWidthVp - 154);
+    this.posY = Math.max(64, this.screenHeightVp - 330);
   }
 
   aboutToDisappear(): void {
@@ -77,10 +85,20 @@ export struct BrowserFloatingPip {
   }
 
   private syncState(): void {
-    this.pipMode = this.pipState.mode;
+    const nextMode = this.pipState.mode;
     this.glowStatus = this.pipState.glowStatus;
-    if (this.pipMode !== PipMode.HIDDEN && !this.hasActivated) {
+    this.currentTitle = this.browserManager.currentTitle || this.currentTitle || '浏览器';
+    this.cdpConnected = this.browserManager.cdpConnected;
+
+    if (nextMode !== PipMode.HIDDEN && !this.hasActivated) {
       this.hasActivated = true;
+    }
+
+    if (nextMode !== this.pipMode) {
+      animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, () => {
+        this.pipMode = nextMode;
+        this.drawerDragOffsetX = 0;
+      });
     }
 
     if (this.glowStatus === PipGlowStatus.ATTENTION) {
@@ -95,7 +113,9 @@ export struct BrowserFloatingPip {
   }
 
   private startBreathingGlow(): void {
-    if (this.attentionTimer !== -1) return;
+    if (this.attentionTimer !== -1) {
+      return;
+    }
     let fading = true;
     this.attentionTimer = setInterval(() => {
       animateTo({ duration: 600, curve: Curve.EaseInOut }, () => {
@@ -105,212 +125,332 @@ export struct BrowserFloatingPip {
     }, 650);
   }
 
-  private getWindowWidth(): number {
-    return this.pipMode === PipMode.EXPANDED ? Math.min(350, this.screenWidthVp - 24) : 136;
+  private getDrawerWidth(): number {
+    return Math.min(420, Math.max(300, Math.round(this.screenWidthVp * 0.92)));
   }
 
-  private getWindowHeight(): number {
-    return this.pipMode === PipMode.EXPANDED ? Math.min(540, this.screenHeightVp - 140) : 230;
+  private getContainerWidth(): number {
+    if (this.pipMode === PipMode.EXPANDED) {
+      return this.getDrawerWidth();
+    }
+    if (this.pipMode === PipMode.MINI) {
+      return 142;
+    }
+    return this.getDrawerWidth();
   }
 
-  private snapToEdge(targetX: number, targetY: number): void {
-    const width = this.getWindowWidth();
-    const height = this.getWindowHeight();
+  private getContainerHeight(): number {
+    if (this.pipMode === PipMode.MINI) {
+      return 228;
+    }
+    return this.screenHeightVp;
+  }
 
+  private getContainerPosX(): number {
+    if (this.pipMode === PipMode.EXPANDED) {
+      return Math.max(0, this.screenWidthVp - this.getDrawerWidth()) + Math.max(0, this.drawerDragOffsetX);
+    }
+    if (this.pipMode === PipMode.MINI) {
+      return this.posX;
+    }
+    return this.screenWidthVp + 24;
+  }
+
+  private getContainerPosY(): number {
+    if (this.pipMode === PipMode.MINI) {
+      return this.posY;
+    }
+    return 0;
+  }
+
+  private snapMiniToEdge(targetX: number, targetY: number): void {
+    const width = 142;
+    const height = 228;
     const minX = 12;
     const maxX = Math.max(minX, this.screenWidthVp - width - 12);
-    const minY = 64; // Below status/top bar
-    const maxY = Math.max(minY, this.screenHeightVp - height - 76); // Above navigation/input bar
+    const minY = 64;
+    const maxY = Math.max(minY, this.screenHeightVp - height - 76);
 
-    // Horizontal edge snapping: nearest left or right edge
-    let finalX: number;
-    if (this.pipMode === PipMode.EXPANDED) {
-      // Expanded mode centers horizontally if close to center
-      finalX = Math.max(minX, Math.min(maxX, Math.floor((this.screenWidthVp - width) / 2)));
-    } else {
-      const centerX = targetX + width / 2;
-      finalX = centerX < this.screenWidthVp / 2 ? minX : maxX;
-    }
-
+    const centerX = targetX + width / 2;
+    const finalX = centerX < this.screenWidthVp / 2 ? minX : maxX;
     const finalY = Math.max(minY, Math.min(maxY, targetY));
 
-    animateTo({ duration: 320, curve: Curve.FastOutSlowIn }, () => {
+    animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, () => {
       this.posX = finalX;
       this.posY = finalY;
     });
   }
 
-  private getBorderColor(): string {
-    switch (this.glowStatus) {
-      case PipGlowStatus.RUNNING:
-        return '#22c55e'; // Green running glow
-      case PipGlowStatus.ATTENTION:
-        return '#f59e0b'; // Amber attention glow
-      default:
-        return this.pipMode === PipMode.EXPANDED ? '#0284c7' : '#94a3b8';
+  private getStatusDotColor(): ResourceColor {
+    if (this.glowStatus === PipGlowStatus.RUNNING) {
+      return '#22c55e';
     }
+    if (this.glowStatus === PipGlowStatus.ATTENTION) {
+      return '#f59e0b';
+    }
+    return this.cdpConnected ? '#10b981' : $r('sys.color.icon_fourth');
+  }
+
+  private getMiniBorderColor(): ResourceColor {
+    if (this.glowStatus === PipGlowStatus.RUNNING) {
+      return '#22c55e';
+    }
+    if (this.glowStatus === PipGlowStatus.ATTENTION) {
+      return '#f59e0b';
+    }
+    return $r('sys.color.comp_divider');
   }
 
   build() {
     if (this.hasActivated) {
-      Column() {
-        // 1. Pip Header (Drag Handle & Controls)
-      Row() {
-        // Drag indicator and page icon
-        Row({ space: 5 }) {
-          Text('⋮⋮')
-            .fontSize(11)
-            .fontColor('#94a3b8')
-            .fontWeight(FontWeight.Bold)
-
-          Text('🌐')
-            .fontSize(12)
-
-          Text(this.browserManager.currentTitle || '网页视口')
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#0f172a')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-
-          // Running / Attention indicator dot
-          Circle({ width: 7, height: 7 })
-            .fill(this.glowStatus === PipGlowStatus.RUNNING ? '#22c55e' :
-                  this.glowStatus === PipGlowStatus.ATTENTION ? '#f59e0b' : '#38bdf8')
-            .opacity(this.attentionAlpha)
+      Stack({ alignContent: Alignment.TopStart }) {
+        // 1. Scrim Backdrop (only active in Right-Side Drawer mode)
+        if (this.pipMode === PipMode.EXPANDED) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('rgba(0, 0, 0, 0.28)')
+            .onClick(() => {
+              this.pipState.hide();
+            })
         }
-        .layoutWeight(1)
-        .alignItems(VerticalAlign.Center)
 
-        // Mode Toggle (Mini <-> Expanded)
-        Button({ type: ButtonType.Circle }) {
-          Text(this.pipMode === PipMode.EXPANDED ? '—' : '⤢')
-            .fontSize(12)
-            .fontColor('#475569')
-            .fontWeight(FontWeight.Bold)
-        }
-        .width(22)
-        .height(22)
-        .backgroundColor('#f1f5f9')
-        .margin({ right: 6 })
-        .onClick(() => {
-          if (this.pipMode === PipMode.EXPANDED) {
-            this.pipState.showMini();
-            this.snapToEdge(this.posX, this.posY);
-          } else {
-            this.pipState.showExpanded();
-            this.snapToEdge(this.posX, this.posY);
-          }
-        })
+        // 2. Persistent Browser Container (morphs between DSH Right Drawer <-> Mini PiP)
+        Column() {
+          if (this.pipMode === PipMode.MINI) {
+            // Compact Mini PiP Header (Draggable)
+            Row({ space: 6 }) {
+              Circle({ width: 6, height: 6 })
+                .fill(this.getStatusDotColor())
+                .opacity(this.attentionAlpha)
 
-        // Close Button (×)
-        Button({ type: ButtonType.Circle }) {
-          Text('×')
-            .fontSize(14)
-            .fontColor('#64748b')
-            .fontWeight(FontWeight.Bold)
-        }
-        .width(22)
-        .height(22)
-        .backgroundColor('#f1f5f9')
-        .onClick(() => {
-          this.pipState.hide();
-          promptAction.showToast({ message: '浮窗已收起，可在侧栏「浏览器」再次查看', duration: 1500 });
-        })
-      }
-      .width('100%')
-      .height(34)
-      .padding({ left: 8, right: 8 })
-      .backgroundColor('#ffffff')
-      .border({ width: { bottom: 1 }, color: '#f1f5f9' })
-      .alignItems(VerticalAlign.Center)
-      .priorityGesture(
-        PanGesture({ fingers: 1, direction: PanDirection.All })
-          .onActionStart(() => {
-            this.isDragging = true;
-            this.startPosX = this.posX;
-            this.startPosY = this.posY;
-          })
-          .onActionUpdate((event?: GestureEvent) => {
-            if (event) {
-              const width = this.getWindowWidth();
-              const height = this.getWindowHeight();
-              const minX = 0;
-              const maxX = Math.max(0, this.screenWidthVp - width);
-              const minY = 40;
-              const maxY = Math.max(minY, this.screenHeightVp - height - 40);
+              Text(this.currentTitle)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
 
-              const nextX = this.startPosX + event.offsetX;
-              const nextY = this.startPosY + event.offsetY;
+              Button({ type: ButtonType.Normal }) {
+                SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                  .fontSize(11)
+                  .fontColor([$r('sys.color.icon_secondary')])
+              }
+              .width(22)
+              .height(22)
+              .padding(0)
+              .borderRadius(6)
+              .backgroundColor(Color.Transparent)
+              .onClick(() => {
+                this.pipState.showExpanded();
+              })
 
-              this.posX = Math.max(minX, Math.min(maxX, nextX));
-              this.posY = Math.max(minY, Math.min(maxY, nextY));
+              Button({ type: ButtonType.Normal }) {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(11)
+                  .fontColor([$r('sys.color.icon_secondary')])
+              }
+              .width(22)
+              .height(22)
+              .padding(0)
+              .borderRadius(6)
+              .backgroundColor(Color.Transparent)
+              .onClick(() => {
+                this.pipState.hide();
+              })
             }
-          })
-          .onActionEnd(() => {
-            this.isDragging = false;
-            this.snapToEdge(this.posX, this.posY);
-          })
-          .onActionCancel(() => {
-            this.isDragging = false;
-            this.snapToEdge(this.posX, this.posY);
-          })
-      )
+            .width('100%')
+            .height(30)
+            .padding({ left: 8, right: 6 })
+            .backgroundColor($r('sys.color.background_primary'))
+            .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
+            .alignItems(VerticalAlign.Center)
+            .priorityGesture(
+              PanGesture({ fingers: 1, direction: PanDirection.All })
+                .onActionStart(() => {
+                  this.isDragging = true;
+                  this.startPosX = this.posX;
+                  this.startPosY = this.posY;
+                })
+                .onActionUpdate((event?: GestureEvent) => {
+                  if (event) {
+                    const maxX = Math.max(0, this.screenWidthVp - 142);
+                    const maxY = Math.max(40, this.screenHeightVp - 228 - 40);
+                    this.posX = Math.max(0, Math.min(maxX, this.startPosX + event.offsetX));
+                    this.posY = Math.max(40, Math.min(maxY, this.startPosY + event.offsetY));
+                  }
+                })
+                .onActionEnd(() => {
+                  this.isDragging = false;
+                  this.snapMiniToEdge(this.posX, this.posY);
+                })
+                .onActionCancel(() => {
+                  this.isDragging = false;
+                  this.snapMiniToEdge(this.posX, this.posY);
+                })
+            )
+          } else {
+            // DSH-style Right Drawer Header (Swipe right to dismiss)
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.compass'))
+                .fontSize(16)
+                .fontColor([$r('sys.color.icon_secondary')])
 
-      // 2. Viewport Content (Always mounted to preserve Webview & CDP 9222)
-      Stack({ alignContent: Alignment.Bottom }) {
-        BrowserView({
-          onHide: () => {
-            this.pipState.hide();
-          }
-        })
-        .layoutWeight(1)
-        .width('100%')
+              Text(this.currentTitle)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
 
-        if (this.pipMode === PipMode.MINI) {
-          Row() {
-            Text('轻触放大 ⤢')
-              .fontSize(10)
-              .fontColor('#ffffff')
-              .fontWeight(FontWeight.Medium)
+              // Subtle 6vp status dot (replaces noisy CDP debug badge)
+              Circle({ width: 6, height: 6 })
+                .fill(this.getStatusDotColor())
+                .opacity(this.attentionAlpha)
+
+              // Shrink to Mini PiP
+              Button({ type: ButtonType.Normal }) {
+                SymbolGlyph($r('sys.symbol.arrow_down_right_and_arrow_up_left'))
+                  .fontSize(14)
+                  .fontColor([$r('sys.color.icon_secondary')])
+              }
+              .width(30)
+              .height(30)
+              .padding(0)
+              .borderRadius(8)
+              .backgroundColor(Color.Transparent)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => {
+                this.pipState.showMini();
+                this.snapMiniToEdge(this.posX, this.posY);
+              })
+
+              // Close Drawer
+              Button({ type: ButtonType.Normal }) {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(15)
+                  .fontColor([$r('sys.color.icon_secondary')])
+              }
+              .width(30)
+              .height(30)
+              .padding(0)
+              .borderRadius(8)
+              .backgroundColor(Color.Transparent)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => {
+                this.pipState.hide();
+              })
+            }
+            .width('100%')
+            .padding({ top: 38, left: 12, right: 8, bottom: 8 })
+            .backgroundColor($r('sys.color.background_primary'))
+            .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
+            .alignItems(VerticalAlign.Center)
+            .gesture(
+              PanGesture({ fingers: 1, direction: PanDirection.Horizontal })
+                .onActionUpdate((event?: GestureEvent) => {
+                  if (event && event.offsetX > 0) {
+                    this.drawerDragOffsetX = event.offsetX;
+                  }
+                })
+                .onActionEnd((event?: GestureEvent) => {
+                  if (event && event.offsetX > 70) {
+                    this.pipState.hide();
+                  } else {
+                    animateTo({ duration: 200, curve: Curve.FastOutSlowIn }, () => {
+                      this.drawerDragOffsetX = 0;
+                    });
+                  }
+                })
+                .onActionCancel(() => {
+                  animateTo({ duration: 200, curve: Curve.FastOutSlowIn }, () => {
+                    this.drawerDragOffsetX = 0;
+                  });
+                })
+            )
           }
+
+          // 3. Persistent ArkWeb Viewport (Never unmounted so CDP 9222 stays connected)
+          Stack({ alignContent: Alignment.Bottom }) {
+            BrowserView({
+              compactMode: this.pipMode === PipMode.MINI,
+              onHide: () => {
+                this.pipState.hide();
+              },
+              onTitleChange: (title: string) => {
+                if (title && title.trim().length > 0) {
+                  this.currentTitle = title;
+                }
+              },
+              onCdpStatusChange: (connected: boolean) => {
+                this.cdpConnected = connected;
+              }
+            })
+              .width('100%')
+              .height('100%')
+
+            if (this.pipMode === PipMode.MINI) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                  .fontSize(10)
+                  .fontColor(['#ffffff'])
+                Text('展开浏览')
+                  .fontSize(10)
+                  .fontColor('#ffffff')
+                  .fontWeight(FontWeight.Medium)
+              }
+              .width('100%')
+              .height(24)
+              .backgroundColor('rgba(15, 23, 42, 0.72)')
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => {
+                this.pipState.showExpanded();
+              })
+            }
+          }
+          .layoutWeight(1)
           .width('100%')
-          .height(24)
-          .backgroundColor('rgba(15, 23, 42, 0.65)')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.pipState.showExpanded();
-            this.snapToEdge(this.posX, this.posY);
-          })
         }
+        .width(this.getContainerWidth())
+        .height(this.getContainerHeight())
+        .backgroundColor($r('sys.color.background_primary'))
+        .borderRadius(
+          this.pipMode === PipMode.MINI
+            ? 14
+            : { topLeft: 16, bottomLeft: 16, topRight: 0, bottomRight: 0 }
+        )
+        .border({
+          width: this.pipMode === PipMode.MINI
+            ? (this.glowStatus !== PipGlowStatus.NORMAL ? 2 : 0.8)
+            : { left: 0.5 },
+          color: this.pipMode === PipMode.MINI
+            ? this.getMiniBorderColor()
+            : $r('sys.color.comp_divider')
+        })
+        .shadow({
+          radius: this.pipMode === PipMode.MINI ? 14 : 24,
+          color: this.pipMode === PipMode.MINI && this.glowStatus === PipGlowStatus.ATTENTION
+            ? 'rgba(245, 158, 11, 0.35)'
+            : this.pipMode === PipMode.MINI && this.glowStatus === PipGlowStatus.RUNNING
+              ? 'rgba(34, 197, 94, 0.30)'
+              : 'rgba(0, 0, 0, 0.16)',
+          offsetX: this.pipMode === PipMode.MINI ? 0 : -4,
+          offsetY: this.pipMode === PipMode.MINI ? 4 : 0
+        })
+        .clip(true)
+        .position({
+          x: this.getContainerPosX(),
+          y: this.getContainerPosY()
+        })
+        .opacity(this.pipMode !== PipMode.HIDDEN ? 1 : 0.001)
+        .hitTestBehavior(this.pipMode !== PipMode.HIDDEN ? HitTestMode.Default : HitTestMode.None)
       }
-      .layoutWeight(1)
       .width('100%')
-    }
-    .width(this.getWindowWidth())
-    .height(this.getWindowHeight())
-    .backgroundColor('#ffffff')
-    .borderRadius(14)
-    .border({
-      width: this.glowStatus !== PipGlowStatus.NORMAL ? 2.5 : 1.5,
-      color: this.getBorderColor()
-    })
-    .shadow({
-      radius: this.glowStatus === PipGlowStatus.ATTENTION ? 20 : 12,
-      color: this.glowStatus === PipGlowStatus.ATTENTION ? 'rgba(245, 158, 11, 0.35)' :
-             this.glowStatus === PipGlowStatus.RUNNING ? 'rgba(34, 197, 94, 0.3)' : 'rgba(0, 0, 0, 0.16)',
-      offsetX: 0,
-      offsetY: 4
-    })
-    .clip(true)
-    .position({
-      x: this.pipMode !== PipMode.HIDDEN ? this.posX : -4000,
-      y: this.pipMode !== PipMode.HIDDEN ? this.posY : -4000
-    })
-    .opacity(this.pipMode !== PipMode.HIDDEN ? 1 : 0.001)
-    .hitTestBehavior(this.pipMode !== PipMode.HIDDEN ? HitTestMode.Default : HitTestMode.None)
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
     }
   }
 }
