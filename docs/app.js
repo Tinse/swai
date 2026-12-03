@@ -94,7 +94,7 @@
     },
     runtime: {
       title: '核心运行时：进程内 DeepSeek Harness + 离线沙箱',
-      desc: '通过 dsh_host.cpp 直接加载 libnode.so 启动 DSH 服务，并桥接 swai-tools.mjs、MCP Server、CPython 3.13（py_sandbox）与 V8 JS 沙箱，支持目录浏览、文件编辑、网页自动化与远程 SSH。'
+      desc: '通过 dsh_host.cpp 直接加载 libnode.so 启动 DSH 服务，并桥接 swai-tools.mjs、hmos_service 统一原生网关与渐进式 Skills（如 Calendar Kit 日程管理）、CPython 3.13（py_sandbox）与 V8 JS 沙箱，支持目录浏览、文件编辑、网页自动化与远程 SSH。'
     },
     system: {
       title: '系统执行底座：免 Root 无线调试与原生存储授权',
@@ -164,5 +164,30 @@
         io.observe(el);
       }
     });
+  }
+
+  // Sync latest GitHub release tag & direct HAP asset link automatically (with v1.0.4 static fallback)
+  const heroVerEl = document.getElementById('hero-release-version');
+  const metaVerEl = document.getElementById('release-meta-version');
+  const directBtn = document.getElementById('release-direct-download');
+  if (typeof fetch === 'function' && (heroVerEl || metaVerEl || directBtn)) {
+    fetch('https://api.github.com/repos/shuwei-ai/swai/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' }
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || typeof data.tag_name !== 'string' || !data.tag_name) return;
+        if (heroVerEl) heroVerEl.textContent = data.tag_name;
+        if (metaVerEl) metaVerEl.textContent = data.tag_name;
+        if (directBtn && Array.isArray(data.assets)) {
+          const hap = data.assets.find(
+            (a) => a && typeof a.name === 'string' && a.name.endsWith('.hap') && typeof a.browser_download_url === 'string'
+          );
+          if (hap) {
+            directBtn.href = hap.browser_download_url;
+          }
+        }
+      })
+      .catch(() => {});
   }
 })();
