@@ -20,6 +20,7 @@ export class DshToolBridge {
   private static instance: DshToolBridge | null = null;
   private running: boolean = false;
   private listeners: ToolBridgeListener[] = [];
+  private uiQueueTail: Promise<void> = Promise.resolve();
 
   static getInstance(): DshToolBridge {
     if (!DshToolBridge.instance) {
@@ -61,7 +62,7 @@ export class DshToolBridge {
       try {
         const claim = await dshHostClaimNative(300);
         if (claim) {
-          await this.handleClaim(claim);
+          this.dispatchClaim(claim);
         }
       } catch (err) {
         hilog.error(0x3F00, 'DshToolBridge', 'Error in tool claim loop: %{public}s', String(err));
@@ -69,6 +70,35 @@ export class DshToolBridge {
           setTimeout(resolve, 500);
         });
       }
+    }
+  }
+
+  /**
+   * Dispatches claimed tool requests without blocking the claim loop:
+   * - `ui` tool calls are serialized via `uiQueueTail` so screen interactions never race.
+   * - All other tools (e.g. `calendar`, `offline_code`, `bash`, `fetch`, silent telemetry)
+   *   execute concurrently, preventing re-entrancy deadlocks when scripts call 127.0.0.1:38081.
+   */
+  private dispatchClaim(claim: DshToolClaimResult): void {
+    const run = async (): Promise<void> => {
+      try {
+        await this.handleClaim(claim);
+      } catch (err) {
+        hilog.error(0x3F00, 'DshToolBridge', 'Unhandled error in handleClaim(%{public}s): %{public}s', claim.tool, String(err));
+        dshHostFinishNative({
+          requestId: claim.requestId,
+          success: false,
+          output: '',
+          error: `Unhandled tool bridge error: ${err}`,
+          exitCode: 1
+        });
+      }
+    };
+
+    if (claim.tool === 'ui') {
+      this.uiQueueTail = this.uiQueueTail.then(run, run);
+    } else {
+      void run();
     }
   }
 

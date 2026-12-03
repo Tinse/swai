@@ -20,6 +20,7 @@ import { FetchTool } from './FetchTool';
 import { InspectImageTool } from './InspectImageTool';
 import { RememberTool } from './RememberTool';
 import { GoalTool } from './GoalTool';
+import { CalendarTool } from './CalendarTool';
 import { ToolPipeline } from './ToolPipeline';
 
 export class ToolRegistry {
@@ -37,7 +38,8 @@ export class ToolRegistry {
       FetchTool.getDefinition(),
       InspectImageTool.getDefinition(),
       RememberTool.getDefinition(),
-      GoalTool.getDefinition()
+      GoalTool.getDefinition(),
+      CalendarTool.getDefinition()
     ];
   }
 
@@ -70,6 +72,8 @@ export class ToolRegistry {
         return await RememberTool.execute(id, args);
       case 'goal':
         return await GoalTool.execute(id, args);
+      case 'calendar':
+        return await CalendarTool.execute(id, args);
       default:
         return {
           toolCallId: id,

@@ -267,6 +267,7 @@ export function apply(ctx) {
         '- For WeChat Official Account formatting and draft publishing, use `wechat_render_article` and `wechat_post_draft`.',
         '- Do NOT attempt to launch external browser apps (like com.huawei.hmos.browser) via shell commands or `ui(action="launch_app")` unless explicitly requested by the user.',
         '- For HarmonyOS UI automation, check loaded DSH skills (such as `hmos-ui-automation` or app-specific skills like `wechat-ui-automation`) via `skill` tool when automating phone apps. Use `ui` (`action="list_apps"` to discover real HarmonyOS bundle names, `dump_tree` reading App/Page/TreeQuality/@ref/id, `click_anchor` for unlabeled icons, `ocr` automatically cropped to the target window, and `run_sequence` for deterministic multi-step flows). After completing a repeatable multi-step UI task, use `ui_skill_save` (`inspect_trace` -> `save`) to save a reusable 5-section skill.',
+        '- For native HarmonyOS system capabilities (such as system Calendar/schedule management), ALWAYS load the matching DSH skill (e.g. `hmos-calendar`) first for exact actions, parameters, and safety rules, then call the unified `hmos_service` gateway tool instead of simulating taps in system apps.',
         '- For inspecting the current device screen, call `capture_screen` (hardware capture via `snapshot_display`/`uitest screenCap`). Vision-capable models receive the image inline; text-only models receive the saved file path and can follow up with `ui(action="ocr")` or `ui(action="dump_tree")`.',
         '- You have direct access to `glob` and `grep` (in-process native filesystem search), `read`/`write`/`edit` for workspace files, `bash` for HarmonyOS system commands (runs with `uid=2000` and automatically bridges `/data/storage/` sandbox paths via debug mount), `offline_code` for Python 3.13 / JS V8 execution (supports `code` or workspace `path`, `import hdc`, `import pip`, and `PIL`), and `remote_bash` for remote server execution via SSH.'
       ].join('\n')
@@ -854,7 +855,59 @@ export function apply(ctx) {
     }
   }));
 
-  // 14. Background Thinking Capsule lifecycle hooks (DSH Cordis agent events -> Swai host)
+  // 14. Unified HarmonyOS Native Kit Service Gateway (`hmos_service`)
+  // Single compact gateway tool for all progressive-loaded HarmonyOS Kit skills (calendar, etc.)
+  const ALLOWED_HMOS_SERVICES = new Set(['calendar']);
+  ctx.tools.register(defineTool({
+    name: 'hmos_service',
+    description: 'Unified gateway for HarmonyOS native system Kit services bridged by Swai (e.g. "calendar"). Always load the corresponding DSH skill (such as `hmos-calendar`) first for exact action names, parameter schemas, and safety rules.',
+    parameters: {
+      service: {
+        type: 'string',
+        description: 'Target HarmonyOS native service name (e.g. "calendar")',
+        required: true
+      },
+      action: {
+        type: 'string',
+        description: 'Action name defined by the service skill (e.g. "query_events", "add_event")',
+        required: true
+      },
+      params: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Optional action-specific JSON arguments documented in the matching skill'
+      }
+    },
+    output: {
+      schema: TEXT_OUTPUT_SCHEMA,
+      render: renderTextOutput
+    },
+    async execute(args, exec) {
+      const service = String(args?.service || '').trim().toLowerCase();
+      const action = String(args?.action || '').trim();
+      if (!service) {
+        return { text: 'Error: Missing required parameter "service".' };
+      }
+      if (!ALLOWED_HMOS_SERVICES.has(service)) {
+        return {
+          text: `Error: Unsupported hmos_service "${service}". Available services: ${Array.from(ALLOWED_HMOS_SERVICES).join(', ')}.`
+        };
+      }
+      if (!action) {
+        return { text: 'Error: Missing required parameter "action".' };
+      }
+      const extraParams = (args?.params && typeof args.params === 'object' && !Array.isArray(args.params))
+        ? args.params
+        : {};
+      const payload = { ...extraParams, action };
+      const res = await dispatchSwaiTool(service, payload, 30000, { signal: exec?.signal });
+      return {
+        text: res.ok ? (res.output || 'Success') : `Error: ${res.error || `Native service "${service}" failed`}`
+      };
+    }
+  }));
+
+  // 15. Background Thinking Capsule lifecycle hooks (DSH Cordis agent events -> Swai host)
   if (typeof ctx?.on === 'function') {
     const activeAgents = new Set();
     const latestReplyByAgent = new Map();

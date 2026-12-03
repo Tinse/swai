@@ -59,6 +59,14 @@
     {
       "name": "permission_bg_location_desc",
       "value": "用于在切至后台执行跨应用自动化任务时保持进程保活"
+    },
+    {
+      "name": "permission_read_calendar_desc",
+      "value": "用于查询和管理您的系统日历与日程安排"
+    },
+    {
+      "name": "permission_write_calendar_desc",
+      "value": "用于在系统日历中创建、修改和删除日程与提醒"
     }
   ]
 }

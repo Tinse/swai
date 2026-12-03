@@ -20,7 +20,7 @@ const DOMAIN: number = 0x0001;
 const TAG: string = 'AgentWorkspace';
 const DSH_RUNTIME_VERSION: string = '0.2.3-alpha.2';
 const DSH_ARCHIVE_STAMP: string = '0.2.3-alpha.2-slim2-bundle1';
-const DSH_PATCH_STAMP: string = '0.2.3-alpha.2-perf6';
+const DSH_PATCH_STAMP: string = '0.2.3-alpha.2-perf7';
 const PUBLIC_STORAGE_PERMISSIONS: Permissions[] = [
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY'
@@ -328,8 +328,6 @@ export class AgentWorkspace {
       ['dsh_bridge/swai-tools.mjs', `${runtimeDir}/bridge/piha-tools.mjs`],
       ['dsh_bridge/swai-host.patch.json', `${runtimeDir}/bridge/swai-host.patch.json`],
       ['dsh_bridge/swai-host.patch.json', `${runtimeDir}/bridge/piha-host.patch.json`],
-      ['dsh_bridge/swai-mcp-server.mjs', `${runtimeDir}/bridge/swai-mcp-server.mjs`],
-      ['dsh_bridge/swai-mcp-server.mjs', `${runtimeDir}/bridge/piha-mcp-server.mjs`],
       ['dsh_bridge/cdp-driver.mjs', `${runtimeDir}/bridge/cdp-driver.mjs`],
       ['dsh_bridge/wechat-formatter.mjs', `${runtimeDir}/bridge/wechat-formatter.mjs`],
       ['dsh_bridge/wechat-poster.mjs', `${runtimeDir}/bridge/wechat-poster.mjs`]
@@ -347,6 +345,22 @@ export class AgentWorkspace {
           hilog.info(DOMAIN, TAG, 'Synced %{public}s to %{public}s', srcName, destPath);
         }
       } catch (_syncErr) {
+        // ignore
+      }
+    }
+
+    // Remove deprecated standalone local MCP server scripts left over from earlier installs
+    const deprecatedBridgeFiles: string[] = [
+      `${runtimeDir}/bridge/swai-mcp-server.mjs`,
+      `${runtimeDir}/bridge/piha-mcp-server.mjs`
+    ];
+    for (let i = 0; i < deprecatedBridgeFiles.length; i++) {
+      try {
+        if (fs.accessSync(deprecatedBridgeFiles[i])) {
+          fs.unlinkSync(deprecatedBridgeFiles[i]);
+          hilog.info(DOMAIN, TAG, 'Removed deprecated bridge script: %{public}s', deprecatedBridgeFiles[i]);
+        }
+      } catch (_unlinkErr) {
         // ignore
       }
     }

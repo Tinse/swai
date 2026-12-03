@@ -74,13 +74,15 @@ if [ -n "$TOKEN_ID" ]; then
     "$HDC" -t "$TARGET" shell "atm perm -g -i $TOKEN_ID -p ohos.permission.APPROXIMATELY_LOCATION" || true
     "$HDC" -t "$TARGET" shell "atm perm -g -i $TOKEN_ID -p ohos.permission.LOCATION" || true
     "$HDC" -t "$TARGET" shell "atm perm -g -i $TOKEN_ID -p ohos.permission.LOCATION_IN_BACKGROUND" || true
+    echo "==> granting calendar permissions (token: $TOKEN_ID)"
+    "$HDC" -t "$TARGET" shell "atm perm -g -i $TOKEN_ID -p ohos.permission.READ_CALENDAR" || true
+    "$HDC" -t "$TARGET" shell "atm perm -g -i $TOKEN_ID -p ohos.permission.WRITE_CALENDAR" || true
 fi
 
 echo "==> launching application"
 "$HDC" -t "$TARGET" shell "aa start -a EntryAbility -b com.shuwei.shellbridge"
 
-echo "==> establishing port forwards for MCP bridge (39001) and CDP (9222)"
-"$HDC" -t "$TARGET" fport tcp:39001 tcp:39001 || true
+echo "==> establishing port forward for CDP (9222)"
 "$HDC" -t "$TARGET" fport tcp:9222 tcp:9222 || true
 
 if [ "$1" = "--probe" ]; then

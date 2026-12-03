@@ -473,7 +473,6 @@ function main() {
     const pihaAliases = [
       ['swai-tools.mjs', 'piha-tools.mjs'],
       ['swai-host.patch.json', 'piha-host.patch.json'],
-      ['swai-mcp-server.mjs', 'piha-mcp-server.mjs'],
     ];
     for (const [srcName, aliasName] of pihaAliases) {
       const srcPath = path.join(bridgeDest, srcName);

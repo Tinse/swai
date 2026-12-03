@@ -1228,6 +1228,25 @@ export class ThinkingCapsuleManager {
       return action.length > 0 ? `正在执行界面操作: ${action}` : '正在执行界面操作';
     }
 
+    if (toolName === 'calendar') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string) : '';
+      if (action === 'query_events' || action === 'list_calendars') {
+        return '正在查询系统日历与日程';
+      }
+      if (action === 'add_event' || action === 'add_events' || action === 'edit_event_ui') {
+        return '正在创建系统日程与提醒';
+      }
+      if (action === 'update_event' || action === 'update_calendar_config') {
+        return '正在更新系统日程配置';
+      }
+      if (action === 'delete_event' || action === 'delete_calendar') {
+        return '正在删除系统日历条目';
+      }
+      if (action === 'create_calendar') {
+        return '正在创建日历账户';
+      }
+      return '正在管理系统日历';
+    }
     if (toolName === 'capture_screen') {
       return '正在截取并识别屏幕画面';
     }

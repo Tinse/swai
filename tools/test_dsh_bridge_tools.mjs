@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Contract, integration, and startup-benchmark tests for DSH bridge tools:
- * - swai-tools.mjs (schema validation via real @deepseek-ai/dsh-tools, 12 tools, capture_screen, lazy loading)
+ * - swai-tools.mjs (schema validation via real @deepseek-ai/dsh-tools, 14 tools incl. hmos_service gateway, capture_screen, lazy loading)
  * - bridge-client.mjs (AbortController -> POST /v1/tool/cancel)
- * - swai-mcp-server.mjs (backward-compatible standalone server check)
+ * - removal of deprecated local swai-mcp-server.mjs / piha-mcp-server.mjs from runtime bundle
  * - Real `node --jitless @deepseek-ai/dsh web` boot benchmark:
  *   baseline (unoptimized plugins, no compile cache) vs optimized cold vs optimized warm NODE_COMPILE_CACHE
  *
@@ -241,6 +241,16 @@ async function runTests() {
       false,
       'swai-subprocess.mjs should be removed from zip'
     );
+    assert.equal(
+      fs.existsSync(path.join(staging, 'bridge/swai-mcp-server.mjs')),
+      false,
+      'deprecated swai-mcp-server.mjs should be removed from zip'
+    );
+    assert.equal(
+      fs.existsSync(path.join(staging, 'bridge/piha-mcp-server.mjs')),
+      false,
+      'deprecated piha-mcp-server.mjs should be removed from zip'
+    );
 
     const registered = new Map();
     const promptSections = [];
@@ -288,7 +298,7 @@ async function runTests() {
 
     swaiToolsMod.apply(mockCtx);
 
-    // Verify exact 13 registered tools (4 native + 6 browser_* + 2 wechat_* + ui_skill_save)
+    // Verify exact 14 registered tools (4 native + 6 browser_* + 2 wechat_* + ui_skill_save + hmos_service)
     assert.deepEqual(
       [...registered.keys()].sort(),
       [
@@ -299,6 +309,7 @@ async function runTests() {
         'browser_snapshot',
         'browser_type',
         'capture_screen',
+        'hmos_service',
         'offline_code',
         'remote_bash',
         'ui',
@@ -306,7 +317,7 @@ async function runTests() {
         'wechat_post_draft',
         'wechat_render_article'
       ],
-      'swai-tools should register exactly 13 unified tools'
+      'swai-tools should register exactly 14 unified tools'
     );
     assert.equal(promptSections.length, 1);
     assert.ok(promptSections[0].text().includes('browser_navigate'));
@@ -314,6 +325,8 @@ async function runTests() {
     assert.ok(promptSections[0].text().includes('capture_screen'));
     assert.ok(promptSections[0].text().includes('run_sequence'));
     assert.ok(promptSections[0].text().includes('ui_skill_save'));
+    assert.ok(promptSections[0].text().includes('hmos_service'));
+    assert.ok(promptSections[0].text().includes('hmos-calendar'));
 
     // Verify ui schema updates
     const uiTool = registered.get('ui');
@@ -450,21 +463,29 @@ async function runTests() {
     await new Promise((r) => setTimeout(r, 50));
     assert.ok(receivedCancel.length >= 1, 'AbortController should trigger POST /v1/tool/cancel');
 
-    // Verify standalone SwaiMcpServer compatibility
-    const mcpMod = await import(pathToFileURL(path.join(staging, 'bridge/swai-mcp-server.mjs')).href);
-    const mcpServer = new mcpMod.SwaiMcpServer({ port: 0 });
-    const listResp = await mcpServer.handleJsonRpc({ id: 1, method: 'tools/list', params: {} });
-    const mcpNames = listResp.result.tools.map((t) => t.name);
-    assert.deepEqual(mcpNames, [
-      'browser_navigate',
-      'browser_snapshot',
-      'browser_click',
-      'browser_type',
-      'browser_evaluate',
-      'browser_extract_text',
-      'wechat_render_article',
-      'wechat_post_draft'
-    ]);
+    // Verify unified hmos_service gateway dispatches calendar calls cleanly and rejects unknown services
+    const hmosServiceTool = registered.get('hmos_service');
+    assert.ok(hmosServiceTool, 'hmos_service gateway tool should be registered');
+    const badSvcRes = await hmosServiceTool.execute({ service: 'unknown_kit', action: 'ping' }, {});
+    assert.ok(badSvcRes.text.startsWith('Error: Unsupported hmos_service'), badSvcRes.text);
+
+    const beforeCount = receivedExecute.length;
+    const calAddRes = await hmosServiceTool.execute({
+      service: 'calendar',
+      action: 'add_event',
+      params: {
+        title: '架构评审会',
+        start_time: '2026-12-04T15:00:00+08:00',
+        reminder_minutes: [15]
+      }
+    }, {});
+    assert.equal(calAddRes.text, 'mock-ok:calendar');
+    assert.equal(receivedExecute.length, beforeCount + 1);
+    const lastCalReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastCalReq.tool, 'calendar');
+    assert.equal(lastCalReq.args.action, 'add_event');
+    assert.equal(lastCalReq.args.title, '架构评审会');
+    assert.deepEqual(lastCalReq.args.reminder_minutes, [15]);
 
     // 2. Patch auth token in staging to simulate SWAI_AUTH_BYPASS & verify real `dsh web` boot
     const authPath = path.join(staging, 'node_modules/@deepseek-ai/dsh-host-authentication-token/lib/index.js');
