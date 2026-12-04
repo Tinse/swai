@@ -88,12 +88,22 @@
         <div class="capabilities-grid reveal">
           <article class="capability-item">
             <h3>进程内原生智能体引擎</h3>
-            <p>深度集成 DeepSeek Harness 运行时，支持完整思考链实时透传、自主工具调用与多工作区持久化管理，无需外部代理服务器。</p>
+            <p>深度集成 DeepSeek Harness 运行时，支持完整思考链实时透传、渐进式 Skills 加载与多工作区持久化管理，无需外部代理服务器。</p>
           </article>
 
           <article class="capability-item">
-            <h3>画中画悬浮与思考胶囊</h3>
-            <p>支持全屏对话、画中画浏览器悬浮窗与边缘微型思考胶囊自由切换，1:1 手势拖拽磁吸贴边，多任务并行零打扰。</p>
+            <h3>鸿蒙系统日历原生管理</h3>
+            <p>通过 hmos_service 统一原生网关接入 HarmonyOS Calendar Kit，一句话完成日程查询、会议创建、修改删除与提醒设置，思考胶囊实时同步执行进度。</p>
+          </article>
+
+          <article class="capability-item">
+            <h3>系统文件管理与图库直连</h3>
+            <p>内置 PublicFileTool 与 hmos-files 技能，直接对接系统文件管理器与图库，支持读写 Download / Documents 目录文档及相册图片的读取与保存。</p>
+          </article>
+
+          <article class="capability-item">
+            <h3>右侧抽屉浏览器与迷你画中画</h3>
+            <p>升级 DSH 风格右侧抽屉式内置浏览器，支持迷你画中画悬浮窗、思考胶囊贴边并行与 WebView Cookie 持久化，网页登录态稳定留存。</p>
           </article>
 
           <article class="capability-item">
@@ -102,8 +112,8 @@
           </article>
 
           <article class="capability-item">
-            <h3>离线双语言沙箱与隐私守护</h3>
-            <p>内置 Node.js 与 CPython 3.13 轻量执行环境及独立 Shell 终端，工作区文件与任务上下文留在本地设备，全流程 Apache-2.0 开源。</p>
+            <h3>离线双语言沙箱与全屏终端</h3>
+            <p>内置 Node.js 与 CPython 3.13 轻量执行环境，搭配极简真全屏暗色 Shell 终端，支持一键复制输出与快捷清空输入，全流程 Apache-2.0 开源。</p>
           </article>
         </div>
       </div>
@@ -155,7 +165,27 @@
             </div>
             <div class="case-body">
               <h3>公众号写作与排版</h3>
-              <p>将 Markdown 内容转换为公众号样式，自动处理代码块、配图与标题层级，并通过浏览器写入公众号后台草稿。</p>
+              <p>将 Markdown 内容转换为公众号样式，自动处理代码块、配图与标题层级，并通过持久化登录态的内置浏览器写入公众号后台草稿。</p>
+            </div>
+          </article>
+
+          <article class="case-row">
+            <div class="case-prompt">
+              <span class="case-quote">“查明天下午日程，3 点加个评审提醒”</span>
+            </div>
+            <div class="case-body">
+              <h3>系统日历查询与日程创建</h3>
+              <p>通过 HarmonyOS Calendar Kit 直接读写系统日历，自动检索冲突时段并创建带提前提醒的会议日程，无需手动切换日历 App。</p>
+            </div>
+          </article>
+
+          <article class="case-row">
+            <div class="case-prompt">
+              <span class="case-quote">“把报告存进系统文档，再看相册最新截图”</span>
+            </div>
+            <div class="case-body">
+              <h3>系统文件管理与图库协同</h3>
+              <p>依托 hmos_service 网关与 PublicFileTool，直连系统文件管理器与图库，自动完成文档导出至 Download / Documents 及相册素材的读取整理。</p>
             </div>
           </article>
         </div>

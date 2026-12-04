@@ -49,14 +49,14 @@
     <text x="72" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">Index.ets · Directory Picker Browse</text>
 
     <rect x="345" y="124" width="270" height="68" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
-    <text x="361" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">画中画浏览器 &amp; 思考胶囊</text>
-    <text x="361" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">全屏 / 悬浮窗 / 贴边胶囊自由切换</text>
-    <text x="361" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">BrowserFloatingPip · ThinkingCapsule</text>
+    <text x="361" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">右侧抽屉浏览器 &amp; 思考胶囊</text>
+    <text x="361" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">迷你画中画 · Cookie 持久化 · 状态浮窗</text>
+    <text x="361" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">BrowserView · Mini PiP · ThinkingCapsule</text>
 
     <rect x="634" y="124" width="270" height="68" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
-    <text x="650" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">侧边抽屉 &amp; Shell 终端</text>
-    <text x="650" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">无线调试引导 · 后台保活 · xterm 终端</text>
-    <text x="650" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">SideDrawer · WebTerminalView</text>
+    <text x="650" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">侧边抽屉 &amp; 全屏 Shell 终端</text>
+    <text x="650" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">无线调试引导 · 后台保活 · 一键复制终端</text>
+    <text x="650" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#3B82F6">SideDrawer · Fullscreen Shell Console</text>
   </g>
 
   <!-- Connector 1 -> 2 -->
@@ -82,9 +82,9 @@
     <text x="72" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">dsh_host.cpp · DshAgentManager</text>
 
     <rect x="345" y="288" width="270" height="68" rx="10" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
-    <text x="361" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">ToolBridge &amp; 工具注册中心</text>
-    <text x="361" y="331" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">Bash · Read/Write/Edit · Glob/Grep · Fetch</text>
-    <text x="361" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">swai-tools.mjs · hmos_service · Skills</text>
+    <text x="361" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">ToolBridge &amp; hmos_service 网关</text>
+    <text x="361" y="331" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">Bash · 日历 · 文件与图库 · 渐进式 Skills</text>
+    <text x="361" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#7C3AED">swai-tools.mjs · hmos_service · SkillManager</text>
 
     <rect x="634" y="288" width="270" height="68" rx="10" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
     <text x="650" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">离线代码沙箱 &amp; CDP 驱动</text>
@@ -115,9 +115,9 @@
     <text x="72" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">ShellBridgeService · BridgeController</text>
 
     <rect x="345" y="452" width="270" height="68" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
-    <text x="361" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">原生沙箱 &amp; 公共目录桥接</text>
-    <text x="361" y="495" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">应用沙箱持久化 · Download / Documents 授权</text>
-    <text x="361" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">AgentWorkspace · @ohos.file.fs</text>
+    <text x="361" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">鸿蒙系统服务 &amp; 公共目录桥接</text>
+    <text x="361" y="495" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748B">Calendar Kit 日历 · 文件管理 &amp; 图库直连</text>
+    <text x="361" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#0F766E">CalendarTool · PublicFileTool · AgentWorkspace</text>
 
     <rect x="634" y="452" width="270" height="68" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
     <text x="650" y="475" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#1E293B">后台长任务保活 &amp; 权限门控</text>

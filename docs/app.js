@@ -90,15 +90,15 @@
     },
     ui: {
       title: 'UI 交互层：ArkUI Stage 模型与多形态承载',
-      desc: '覆盖主会话工作区（Index.ets）、画中画悬浮浏览器（BrowserFloatingPip）、思考胶囊（ThinkingCapsuleManager）、极简侧边抽屉（SideDrawer）与 xterm 终端视图，兼顾沉浸对话与跨应用伴随。'
+      desc: '覆盖主会话工作区（Index.ets）、DSH 风格右侧抽屉浏览器与迷你画中画（BrowserView / BrowserFloatingPip）、思考胶囊（ThinkingCapsuleManager）、极简侧边抽屉（SideDrawer）与真全屏 Shell 终端。'
     },
     runtime: {
       title: '核心运行时：进程内 DeepSeek Harness + 离线沙箱',
-      desc: '通过 dsh_host.cpp 直接加载 libnode.so 启动 DSH 服务，并桥接 swai-tools.mjs、hmos_service 统一原生网关与渐进式 Skills（如 Calendar Kit 日程管理）、CPython 3.13（py_sandbox）与 V8 JS 沙箱，支持目录浏览、文件编辑、网页自动化与远程 SSH。'
+      desc: '通过 dsh_host.cpp 直接加载 libnode.so 启动 DSH 服务，并桥接 swai-tools.mjs、hmos_service 统一原生网关与渐进式 Skills（hmos-calendar / hmos-files）、CPython 3.13（py_sandbox）与 V8 JS 沙箱，支持目录浏览、文件编辑、网页自动化与远程 SSH。'
     },
     system: {
-      title: '系统执行底座：免 Root 无线调试与原生存储授权',
-      desc: '结合 ShellBridgeService 与本地 HDC 无线调试通道执行 uid 2000 自动化指令；通过 @ohos.file.fs 与动态权限弹窗管理应用沙箱及 Download / Documents 公共目录，并由后台保活防止长任务中断。'
+      title: '系统执行底座：免 Root 无线调试与鸿蒙原生 Kit',
+      desc: '结合 ShellBridgeService 与本地 HDC 无线调试通道执行 uid 2000 自动化指令；通过 CalendarTool（Calendar Kit）与 PublicFileTool（文件管理 / 图库）直连系统服务，并由动态权限申请与后台保活保障长任务稳定运行。'
     }
   };
 
