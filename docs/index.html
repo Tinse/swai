@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Swai · 面向 HarmonyOS NEXT 的端侧个人智能体</title>
-  <meta name="description" content="Swai 是面向 HarmonyOS NEXT 的开源端侧个人智能体与系统自动化平台，内置 DeepSeek Harness、Python 3.13 / Node.js 离线沙箱与免 Root 跨应用协同能力。" />
+  <title>Swai · 鸿蒙端侧个人智能体</title>
+  <meta name="description" content="Swai 是面向 HarmonyOS NEXT 的端侧个人智能体与系统自动化平台，内置 DeepSeek Harness、日历与文件图库原生接入、免 Root 跨应用执行。" />
   <link rel="icon" type="image/png" href="images/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -21,11 +21,10 @@
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav">菜单</button>
       <nav aria-label="主导航">
         <ul class="nav-links" id="primary-nav">
-          <li><a href="#experience">交互体验</a></li>
+          <li><a href="#cases">实测案例</a></li>
           <li><a href="#capabilities">核心能力</a></li>
-          <li><a href="#cases">使用案例</a></li>
           <li><a href="#architecture">系统架构</a></li>
-          <li><a href="#quickstart">快速开始</a></li>
+          <li><a href="#quickstart">快速安装</a></li>
           <li><a href="https://github.com/shuwei-ai/swai" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         </ul>
       </nav>
@@ -33,11 +32,15 @@
   </header>
 
   <main id="top">
+    <!-- ==================== 3D HERO STAGE ==================== -->
     <section class="hero">
-      <div class="container">
+      <canvas id="hero-canvas" class="hero-canvas" aria-hidden="true"></canvas>
+      <div class="hero-aurora" aria-hidden="true"></div>
+
+      <div class="container hero-inner">
         <div class="hero-copy">
           <h1>把个人智能体装进鸿蒙手机</h1>
-          <p class="hero-sub">在 HarmonyOS NEXT 端侧原生运行 DeepSeek Harness 与双语言沙箱，免 Root 实现跨应用自动化，数据全程不离机。</p>
+          <p class="hero-sub">端侧原生运行 DeepSeek Harness，免 Root 操控应用、日历与文件图库，数据全程不离机。</p>
           <div class="hero-cta-wrap">
             <a class="primary-cta" id="hero-download-cta" href="https://github.com/shuwei-ai/swai/releases/latest" target="_blank" rel="noopener noreferrer">
               下载 <span id="hero-release-version">v1.0.5</span> 未签名包
@@ -46,233 +49,256 @@
           </div>
         </div>
 
-        <div class="stage-wrap" id="experience">
+        <div class="stage-3d-wrap">
           <div class="stage-toolbar">
-            <div class="segmented-control" role="tablist" aria-label="界面预览切换">
+            <div class="segmented-control" role="tablist" aria-label="真机视图切换">
               <button class="seg-tab" type="button" role="tab" aria-selected="true" data-stage-tab="workspace">智能体工作区</button>
               <button class="seg-tab" type="button" role="tab" aria-selected="false" data-stage-tab="drawer">侧边控制中心</button>
             </div>
           </div>
 
-          <div class="stage-grid">
-            <div class="stage-phones">
-              <div class="phone-frame" data-phone="workspace" title="查看智能体工作区">
-                <img src="images/workspace-selector.jpg" alt="Swai 智能体首页与工作区选择界面" />
+          <div class="stage-3d-scene" id="phone-scene">
+            <div class="stage-3d-rig" id="phone-rig">
+              <div class="phone-3d phone-3d--main" data-phone="workspace" title="智能体工作区">
+                <div class="phone-glare" aria-hidden="true"></div>
+                <img src="images/workspace-selector.jpg" alt="Swai 智能体首页与工作区选择" />
               </div>
-              <div class="phone-frame is-secondary" data-phone="drawer" title="查看侧边控制中心">
-                <img src="images/side-drawer.jpg" alt="Swai 侧边导航抽屉与运行状态界面" />
+              <div class="phone-3d phone-3d--side" data-phone="drawer" title="侧边控制中心">
+                <div class="phone-glare" aria-hidden="true"></div>
+                <img src="images/side-drawer.jpg" alt="Swai 侧边抽屉与运行调试状态" />
               </div>
-            </div>
 
-            <div class="stage-details">
-              <h2 id="stage-title">端侧智能体与多工作区管理</h2>
-              <p id="stage-desc">在手机本地直接运行 DeepSeek Harness，实时查看完整推理与工具调用过程，随时浏览目录或新建独立工作区。</p>
-              <ul class="stage-points" id="stage-points">
-                <li><strong>执行引擎</strong><span>进程内 libnode.so + Python 3.13</span></li>
-                <li><strong>工作区隔离</strong><span>沙箱默认工作区与自定义目录创建</span></li>
-                <li><strong>交互形态</strong><span>流式思考链与文件资源实时预览</span></li>
-              </ul>
+              <div class="float-orbit float-orbit--tl" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+                <span>DeepSeek Harness 进程内运行</span>
+              </div>
+              <div class="float-orbit float-orbit--br" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                <span>Calendar Kit · 文件管理 · 图库直连</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- ==================== INTERACTIVE USE CASES ==================== -->
+    <section class="section" id="cases">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2>一句话，手机自己把事办完</h2>
+          <p>点击任意场景，查看 Swai 在鸿蒙真机上的完整执行链路。</p>
+        </div>
+
+        <div class="cases-workbench reveal">
+          <div class="case-selector" role="tablist" aria-label="使用案例切换">
+            <button class="case-tab" type="button" role="tab" aria-selected="true" data-case="music">
+              <strong>汽水音乐搜歌播放</strong>
+              <span>打开 App · 搜索歌曲 · 自动播放</span>
+            </button>
+            <button class="case-tab" type="button" role="tab" aria-selected="false" data-case="ads">
+              <strong>汽水音乐看广告领会员</strong>
+              <span>自动播激励视频 · 识别倒计时关闭</span>
+            </button>
+            <button class="case-tab" type="button" role="tab" aria-selected="false" data-case="calendar">
+              <strong>系统日历查询与建日程</strong>
+              <span>直连 Calendar Kit · 自动设提醒</span>
+            </button>
+            <button class="case-tab" type="button" role="tab" aria-selected="false" data-case="files">
+              <strong>系统文件管理与图库协同</strong>
+              <span>导出文档至系统目录 · 读取相册素材</span>
+            </button>
+            <button class="case-tab" type="button" role="tab" aria-selected="false" data-case="xhs">
+              <strong>撰写并发布小红书</strong>
+              <span>生成图文标签 · 自动选图发布</span>
+            </button>
+            <button class="case-tab" type="button" role="tab" aria-selected="false" data-case="wechat">
+              <strong>公众号写作与排版</strong>
+              <span>Markdown 转排版 · 写入后台草稿</span>
+            </button>
+          </div>
+
+          <div class="case-stage" id="case-stage">
+            <div class="case-stage-prompt" id="case-prompt">“打开汽水音乐，搜索晴天并播放”</div>
+            <p class="case-stage-desc" id="case-desc">自动启动汽水音乐，定位搜索框输入歌名，在结果中选中目标歌曲并开始播放。</p>
+
+            <ol class="case-timeline" id="case-timeline">
+              <li><strong>唤醒目标应用</strong><span>通过本地无线调试通道拉起汽水音乐</span></li>
+              <li><strong>视觉与节点定位</strong><span>解析 UI 布局，点击搜索框并输入歌名</span></li>
+              <li><strong>精准触发播放</strong><span>选中匹配曲目，自动开始播放</span></li>
+            </ol>
+
+            <div class="case-stage-foot" id="case-foot">
+              <a class="case-video-link" id="case-link" href="https://xhslink.cn/o/7VVzIQj4GAK" target="_blank" rel="noopener noreferrer">观看小红书真机实测视频 →</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VISUAL BENTO CAPABILITIES ==================== -->
     <section class="section" id="capabilities">
       <div class="container">
         <div class="section-head reveal">
-          <h2>为真实端侧执行而生</h2>
-          <p>不只是对话窗口。Swai 将推理编排、代码沙箱与系统级操作通道融为一体，让手机自己完成多步骤复杂任务。</p>
+          <h2>为端侧执行重新设计</h2>
+          <p>推理引擎、系统服务与跨应用控制，全部收敛在一个应用内。</p>
         </div>
 
-        <div class="capabilities-grid reveal">
-          <article class="capability-item">
+        <div class="bento-grid reveal">
+          <article class="bento-tile bento-tile--wide">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 360 110" fill="none">
+                <rect x="8" y="18" width="104" height="74" rx="14" fill="rgba(37,99,235,0.16)" stroke="rgba(56,189,248,0.45)"/>
+                <text x="60" y="52" text-anchor="middle" fill="#E2E8F0" font-size="13" font-weight="700">DSH Core</text>
+                <text x="60" y="72" text-anchor="middle" fill="#94A3B8" font-size="11">libnode.so</text>
+                <path d="M114 55 H148" stroke="#38BDF8" stroke-width="2" stroke-dasharray="4 4"/>
+                <rect x="150" y="18" width="96" height="74" rx="14" fill="rgba(99,102,241,0.18)" stroke="rgba(165,180,252,0.45)"/>
+                <text x="198" y="52" text-anchor="middle" fill="#E2E8F0" font-size="13" font-weight="700">Skills</text>
+                <text x="198" y="72" text-anchor="middle" fill="#94A3B8" font-size="11">按需加载</text>
+                <path d="M248 55 H280" stroke="#38BDF8" stroke-width="2" stroke-dasharray="4 4"/>
+                <rect x="282" y="18" width="70" height="74" rx="14" fill="rgba(20,184,166,0.16)" stroke="rgba(94,234,212,0.45)"/>
+                <text x="317" y="52" text-anchor="middle" fill="#E2E8F0" font-size="13" font-weight="700">本地</text>
+                <text x="317" y="72" text-anchor="middle" fill="#94A3B8" font-size="11">多工作区</text>
+              </svg>
+            </div>
             <h3>进程内原生智能体引擎</h3>
-            <p>深度集成 DeepSeek Harness 运行时，支持完整思考链实时透传、渐进式 Skills 加载与多工作区持久化管理，无需外部代理服务器。</p>
+            <p>内置 DeepSeek Harness 与渐进式 Skills，流式思考链与多工作区全部本地运行。</p>
           </article>
 
-          <article class="capability-item">
-            <h3>鸿蒙系统日历原生管理</h3>
-            <p>通过 hmos_service 统一原生网关接入 HarmonyOS Calendar Kit，一句话完成日程查询、会议创建、修改删除与提醒设置，思考胶囊实时同步执行进度。</p>
+          <article class="bento-tile">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 180 110" fill="none">
+                <rect x="24" y="16" width="132" height="78" rx="16" fill="rgba(37,99,235,0.14)" stroke="rgba(96,165,250,0.45)"/>
+                <rect x="24" y="16" width="132" height="24" rx="16" fill="rgba(37,99,235,0.35)"/>
+                <circle cx="52" cy="60" r="6" fill="#38BDF8"/>
+                <rect x="68" y="54" width="68" height="6" rx="3" fill="rgba(226,232,240,0.8)"/>
+                <rect x="68" y="68" width="46" height="5" rx="2.5" fill="rgba(148,163,184,0.5)"/>
+              </svg>
+            </div>
+            <h3>鸿蒙日历原生管理</h3>
+            <p>直连 Calendar Kit，一句话查日程、建会议、设提醒。</p>
           </article>
 
-          <article class="capability-item">
-            <h3>系统文件管理与图库直连</h3>
-            <p>内置 PublicFileTool 与 hmos-files 技能，直接对接系统文件管理器与图库，支持读写 Download / Documents 目录文档及相册图片的读取与保存。</p>
+          <article class="bento-tile">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 180 110" fill="none">
+                <rect x="22" y="24" width="64" height="64" rx="14" fill="rgba(20,184,166,0.16)" stroke="rgba(94,234,212,0.45)"/>
+                <rect x="94" y="24" width="64" height="64" rx="14" fill="rgba(56,189,248,0.16)" stroke="rgba(125,211,252,0.45)"/>
+                <path d="M38 48h32M38 60h22" stroke="#5EEAD4" stroke-width="2.5" stroke-linecap="round"/>
+                <circle cx="116" cy="46" r="6" fill="#38BDF8"/>
+                <path d="M104 72l14-14 10 10 8-8 12 12" stroke="#7DD3FC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <h3>文件管理与图库直连</h3>
+            <p>直通系统 Download、Documents 与相册图库，读写零门槛。</p>
           </article>
 
-          <article class="capability-item">
-            <h3>右侧抽屉浏览器与迷你画中画</h3>
-            <p>升级 DSH 风格右侧抽屉式内置浏览器，支持迷你画中画悬浮窗、思考胶囊贴边并行与 WebView Cookie 持久化，网页登录态稳定留存。</p>
+          <article class="bento-tile">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 180 110" fill="none">
+                <rect x="20" y="18" width="96" height="74" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.16)"/>
+                <rect x="92" y="26" width="68" height="58" rx="12" fill="rgba(37,99,235,0.22)" stroke="rgba(96,165,250,0.6)"/>
+                <rect x="104" y="38" width="44" height="6" rx="3" fill="#E2E8F0"/>
+                <rect x="104" y="52" width="32" height="5" rx="2.5" fill="#93C5FD"/>
+              </svg>
+            </div>
+            <h3>右侧抽屉浏览器 &amp; 画中画</h3>
+            <p>DSH 风格侧滑浏览器、迷你画中画与登录态持久化。</p>
           </article>
 
-          <article class="capability-item">
-            <h3>免 Root 跨应用自动化</h3>
-            <p>基于鸿蒙系统原生无线调试建立本地特权桥接，安全调度 UI 元素解析、模拟点击、网页抓取与微信公众号自动排版。</p>
+          <article class="bento-tile">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 180 110" fill="none">
+                <rect x="24" y="18" width="132" height="74" rx="14" fill="rgba(15,23,42,0.9)" stroke="rgba(148,163,184,0.35)"/>
+                <path d="M44 46l12 10-12 10" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M66 66h34" stroke="#E2E8F0" stroke-width="2.5" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <h3>离线沙箱与全屏终端</h3>
+            <p>内置 Python 3.13 / Node.js 沙箱与真全屏暗色 Shell，支持一键复制。</p>
           </article>
 
-          <article class="capability-item">
-            <h3>离线双语言沙箱与全屏终端</h3>
-            <p>内置 Node.js 与 CPython 3.13 轻量执行环境，搭配极简真全屏暗色 Shell 终端，支持一键复制输出与快捷清空输入，全流程 Apache-2.0 开源。</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section cases-section" id="cases">
-      <div class="container">
-        <div class="section-head reveal">
-          <h2>一句话，让手机自己把事办完</h2>
-          <p>告诉 Swai 你想做什么，它会在手机上打开对应 App、识别界面、逐步点击和输入，直到任务完成。</p>
-        </div>
-
-        <div class="cases-list reveal">
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“打开汽水音乐，搜索晴天并播放”</span>
+          <article class="bento-tile bento-tile--full">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 360 110" fill="none">
+                <rect x="16" y="32" width="106" height="46" rx="23" fill="rgba(37,99,235,0.22)" stroke="rgba(96,165,250,0.6)"/>
+                <circle cx="40" cy="55" r="6" fill="#38BDF8"/>
+                <text x="76" y="59" text-anchor="middle" fill="#F8FAFC" font-size="12" font-weight="600">思考胶囊</text>
+                <path d="M126 55 H182" stroke="#38BDF8" stroke-width="2" stroke-dasharray="4 4"/>
+                <rect x="186" y="22" width="158" height="66" rx="14" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.18)"/>
+                <text x="265" y="50" text-anchor="middle" fill="#F8FAFC" font-size="13" font-weight="700">免 Root 无线调试通道</text>
+                <text x="265" y="70" text-anchor="middle" fill="#94A3B8" font-size="11">UI 解析 · 模拟操控 · 后台防冻结</text>
+              </svg>
             </div>
-            <div class="case-body">
-              <h3>汽水音乐搜歌播放</h3>
-              <p>自动启动汽水音乐，定位搜索框输入歌名，在结果中选中目标歌曲并开始播放，全程无需手动操作。</p>
-              <a class="case-link" href="https://xhslink.cn/o/7VVzIQj4GAK" target="_blank" rel="noopener noreferrer">看小红书实测视频 →</a>
-            </div>
-          </article>
-
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“帮我把汽水音乐的广告看完，领会员”</span>
-            </div>
-            <div class="case-body">
-              <h3>汽水音乐看广告领会员</h3>
-              <p>进入福利页面依次播放激励广告，识别倒计时与关闭按钮，自动跳回并继续下一条，直到奖励到账。</p>
-              <a class="case-link" href="https://xhslink.cn/o/A69fqmdlujV" target="_blank" rel="noopener noreferrer">看小红书实测视频 →</a>
-            </div>
-          </article>
-
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“把今天的开发记录整理成一篇小红书发出去”</span>
-            </div>
-            <div class="case-body">
-              <h3>撰写并发布小红书</h3>
-              <p>根据素材生成标题、正文与话题标签，打开小红书选择图片、填写内容并完成发布，适合日常记录与产品分享。</p>
-            </div>
-          </article>
-
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“把这篇技术文章排版好，存到公众号草稿箱”</span>
-            </div>
-            <div class="case-body">
-              <h3>公众号写作与排版</h3>
-              <p>将 Markdown 内容转换为公众号样式，自动处理代码块、配图与标题层级，并通过持久化登录态的内置浏览器写入公众号后台草稿。</p>
-            </div>
-          </article>
-
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“查明天下午日程，3 点加个评审提醒”</span>
-            </div>
-            <div class="case-body">
-              <h3>系统日历查询与日程创建</h3>
-              <p>通过 HarmonyOS Calendar Kit 直接读写系统日历，自动检索冲突时段并创建带提前提醒的会议日程，无需手动切换日历 App。</p>
-            </div>
-          </article>
-
-          <article class="case-row">
-            <div class="case-prompt">
-              <span class="case-quote">“把报告存进系统文档，再看相册最新截图”</span>
-            </div>
-            <div class="case-body">
-              <h3>系统文件管理与图库协同</h3>
-              <p>依托 hmos_service 网关与 PublicFileTool，直连系统文件管理器与图库，自动完成文档导出至 Download / Documents 及相册素材的读取整理。</p>
+            <div>
+              <h3>跨应用自动化与思考胶囊</h3>
+              <p>本地无线调试通道驱动跨应用操控，思考胶囊贴边同步任务进度，长时任务后台防冻结。</p>
             </div>
           </article>
         </div>
       </div>
     </section>
 
+    <!-- ==================== 3D ARCHITECTURE STAGE ==================== -->
     <section class="arch-section" id="architecture">
       <div class="container">
         <div class="arch-header reveal">
           <div>
             <h2>三层端侧协同架构</h2>
-            <p>从 ArkUI 交互界面到 NDK 原生桥接，全链路运行在 HarmonyOS NEXT 单应用沙箱与受控本地通道中。</p>
+            <p>单进程承载全部智能体能力，敏感数据始终留在设备本地。</p>
           </div>
-          <div class="segmented-control segmented-control--dark" role="tablist" aria-label="架构层级说明">
-            <button class="seg-tab" type="button" role="tab" aria-selected="true" data-arch-tab="all">全景架构</button>
-            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="ui">UI 交互层</button>
-            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="runtime">核心运行时</button>
-            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="system">系统执行底座</button>
+          <div class="segmented-control" role="tablist" aria-label="架构层级说明">
+            <button class="seg-tab" type="button" role="tab" aria-selected="true" data-arch-tab="all">全景</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="ui">UI 层</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="runtime">运行时</button>
+            <button class="seg-tab" type="button" role="tab" aria-selected="false" data-arch-tab="system">系统底座</button>
           </div>
         </div>
 
-        <div class="arch-canvas reveal">
+        <div class="arch-card-3d reveal" id="arch-card-3d">
           <img src="images/architecture.svg" alt="Swai 三层端侧协同架构图" />
         </div>
 
-        <div class="arch-detail-bar reveal">
-          <h3 id="arch-detail-title">三层解耦，全链路留在设备本地</h3>
-          <p id="arch-detail-desc">上层由 ArkUI 与 ArkWeb 提供原生交互和画中画体验，中层在单进程内承载 DeepSeek Harness、ToolBridge 与双语言沙箱，底层通过 HarmonyOS NDK 与本地无线调试通道安全调用系统能力。</p>
+        <div class="arch-caption reveal">
+          <strong id="arch-detail-title">三层解耦，全链路留在设备本地</strong>
+          <span id="arch-detail-desc">ArkUI 原生界面、进程内 DSH 运行时与 HarmonyOS 系统能力通过本地通道安全协同。</span>
         </div>
       </div>
     </section>
 
+    <!-- ==================== QUICK START ==================== -->
     <section class="section" id="quickstart">
       <div class="container">
         <div class="section-head reveal">
-          <h2>三分钟部署到你的鸿蒙设备</h2>
-          <p>支持直接下载预编译未签名 HAP 自行签名安装，或克隆仓库通过 DevEco Studio 5.0+ 本地编译打包。</p>
+          <h2>三分钟部署到鸿蒙设备</h2>
+          <p>直接下载未签名 HAP 自行签名，或使用 DevEco Studio 5.0+ 一键构建。</p>
         </div>
 
         <div class="deploy-grid reveal">
-          <div>
-            <div class="code-panel">
-              <div class="code-panel-bar">
-                <span>源码编译与安装（HarmonyOS NEXT API 12+）</span>
-                <button class="copy-btn" type="button" id="copy-cli-btn">复制命令</button>
-              </div>
-              <pre><code id="cli-code"><span class="code-comment"># 1. 克隆仓库并拉取运行时依赖（libnode.so / dsh-runtime）</span>
-git clone https://github.com/shuwei-ai/swai.git
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span>HarmonyOS NEXT API 12+ · arm64-v8a</span>
+              <button class="copy-btn" type="button" id="copy-cli-btn">复制命令</button>
+            </div>
+            <pre><code id="cli-code">git clone https://github.com/shuwei-ai/swai.git
 cd swai
 node tools/fetch_deps.mjs
-
-<span class="code-comment"># 2. 在 DevEco Studio 生成本地调试签名后编译安装</span>
 ./tools/install.sh</code></pre>
-            </div>
-
-            <div class="release-row">
-              <div class="release-meta">已发布 <span id="release-meta-version">v1.0.5</span> 未签名 HAP（arm64-v8a，支持自有证书签名安装）</div>
-              <a class="primary-cta" id="release-direct-download" href="https://github.com/shuwei-ai/swai/releases/download/v1.0.5/Swai-1.0.5-unsigned.hap" target="_blank" rel="noopener noreferrer">直接下载 HAP</a>
-            </div>
           </div>
 
-          <ol class="setup-steps">
-            <li>
-              <div>
-                <h3>开启开发者选项与无线调试</h3>
-                <p>打开系统「设置 → 关于手机」连续点击版本号激活开发者选项，随后在开发者选项中开启「无线调试」。</p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <h3>连接本地调试服务</h3>
-                <p>打开 Swai 左侧抽屉进入「开发者调试」或「Shell 终端」，自动扫描端口或手动填入端口发起连接。</p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <h3>授予始终允许</h3>
-                <p>首次连接时在系统弹出的「允许无线调试」提示框中勾选「始终允许」，后续即可自动恢复通道。</p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <h3>授权存储并开始任务</h3>
-                <p>按系统弹窗授予 Download 与 Documents 读写权限，即可在本地工作区与跨应用任务中畅享完整自动化能力。</p>
-              </div>
-            </li>
-          </ol>
+          <div class="deploy-side">
+            <ol class="mini-steps">
+              <li><strong>开启无线调试</strong><span>设置 → 开发者选项 → 无线调试</span></li>
+              <li><strong>连接本地通道</strong><span>侧边抽屉 → 开发者调试自动扫描</span></li>
+              <li><strong>授予始终允许</strong><span>系统弹窗勾选始终允许调试</span></li>
+              <li><strong>授权日历与存储</strong><span>按弹窗允许日历、下载与文档权限</span></li>
+            </ol>
+
+            <div class="release-row">
+              <span class="release-meta">最新版本 <strong id="release-meta-version">v1.0.5</strong></span>
+              <a class="primary-cta" id="release-direct-download" href="https://github.com/shuwei-ai/swai/releases/download/v1.0.5/Swai-1.0.5-unsigned.hap" target="_blank" rel="noopener noreferrer">下载未签名 HAP →</a>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -280,11 +306,11 @@ node tools/fetch_deps.mjs
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Swai · 枢维智能 · Apache-2.0 开源协议</span>
+      <span>Swai · 枢维智能 · Apache-2.0</span>
       <div class="footer-links">
-        <a href="https://github.com/shuwei-ai/swai" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
-        <a href="https://github.com/shuwei-ai/swai/releases" target="_blank" rel="noopener noreferrer">版本发布</a>
-        <a href="https://github.com/shuwei-ai/swai/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源协议</a>
+        <a href="https://github.com/shuwei-ai/swai" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/shuwei-ai/swai/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/shuwei-ai/swai/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
       </div>
     </div>
   </footer>
