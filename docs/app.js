@@ -361,9 +361,11 @@
         if (heroVerEl) heroVerEl.textContent = data.tag_name;
         if (metaVerEl) metaVerEl.textContent = data.tag_name;
         if (directBtn && Array.isArray(data.assets)) {
-          const hap = data.assets.find(
-            (a) => a && typeof a.name === 'string' && a.name.endsWith('.hap') && typeof a.browser_download_url === 'string'
-          );
+          // Prefer the main Swai HAP; a release may also carry auxiliary HAPs (e.g. HiSH).
+          const isUsable = (a) => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string';
+          const hap =
+            data.assets.find((a) => isUsable(a) && /^Swai-.*\.hap$/i.test(a.name)) ||
+            data.assets.find((a) => isUsable(a) && a.name.endsWith('.hap'));
           if (hap) directBtn.href = hap.browser_download_url;
         }
       })
