@@ -34,6 +34,8 @@ Thumbs.db
 # Temporary & Local Agent State
 .wechat-agent/
 .agents/
+.appanalyzer/
+.workbuddy/
 *.log
 *.tmp
 task_plan.md
