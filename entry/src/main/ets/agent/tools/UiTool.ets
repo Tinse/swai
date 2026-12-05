@@ -470,7 +470,7 @@ export class UiTool {
       );
     }
 
-    const cap = Math.min(bundles.length, 40);
+    const cap = bundles.length;
     const outLines: string[] = [`Installed HarmonyOS Bundles (${bundles.length} matched${queryText ? ` for "${queryText}"` : ''}):`];
 
     // Resolve mainAbility automatically when narrowed down to a small set (<= 5)
@@ -502,9 +502,6 @@ export class UiTool {
         const b = bundles[i];
         const profile = AppKnowledgeBase.findProfile(b);
         outLines.push(`- ${b}${profile ? ` [${profile.displayName}]` : ''}`);
-      }
-      if (bundles.length > cap) {
-        outLines.push(`... (+${bundles.length - cap} more bundles; pass contains_text to narrow down and inspect mainAbility)`);
       }
     }
 
