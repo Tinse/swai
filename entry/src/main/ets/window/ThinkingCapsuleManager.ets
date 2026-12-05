@@ -16,6 +16,7 @@ import { notificationManager } from '@kit.NotificationKit';
 import dataPreferences from '@ohos.data.preferences';
 import hilog from '@ohos.hilog';
 import { AppKnowledgeBase } from '../agent/knowledge/AppKnowledgeBase';
+import { BridgeController } from '../common/BridgeController';
 
 const DOMAIN: number = 0x3206;
 const TAG: string = 'ThinkingCapsule';
@@ -60,132 +61,108 @@ export class CapsuleUiParams {
 
 function capsuleBgColors(status: string): Array<[ResourceColor, number]> {
   if (status === 'done') {
-    return [['#072E23', 0.0], ['#091E19', 0.58], ['#0D362B', 1.0]];
+    return [['#071A14', 0.0], ['#0A1210', 0.65], ['#0C241C', 1.0]];
   }
   if (status === 'error') {
-    return [['#311218', 0.0], ['#1B0D12', 0.58], ['#2D1219', 1.0]];
+    return [['#1F0B10', 0.0], ['#12090C', 0.65], ['#260E15', 1.0]];
   }
-  return [['#11192E', 0.0], ['#0B1120', 0.55], ['#101C36', 1.0]];
+  return [['#0A0D14', 0.0], ['#0E131E', 0.65], ['#111827', 1.0]];
 }
 
-function capsuleAccentColors(status: string): Array<[ResourceColor, number]> {
+function capsuleAccentColor(status: string): string {
   if (status === 'done') {
-    return [['#34D399', 0.0], ['#10B981', 1.0]];
+    return '#10B981';
   }
   if (status === 'error') {
-    return [['#FB7185', 0.0], ['#EF4444', 1.0]];
+    return '#F43F5E';
   }
-  return [['#38BDF8', 0.0], ['#818CF8', 1.0]];
+  return '#22D3EE';
 }
 
 function capsulePillBg(status: string): string {
   if (status === 'done') {
-    return '#10B98133';
+    return '#2210B981';
   }
   if (status === 'error') {
-    return '#F43F5E33';
+    return '#22F43F5E';
   }
-  return '#38BDF826';
+  return '#1F22D3EE';
 }
 
 function capsulePillColor(status: string): string {
   if (status === 'done') {
-    return '#6EE7B7';
+    return '#34D399';
   }
   if (status === 'error') {
-    return '#FDA4AF';
+    return '#FB7185';
   }
-  return '#7DD3FC';
-}
-
-function capsuleDots(status: string, tick: number): string {
-  if (status !== 'running') {
-    return '';
-  }
-  const mod = tick % 3;
-  if (mod === 0) {
-    return ' ·';
-  }
-  if (mod === 1) {
-    return ' ··';
-  }
-  return ' ···';
+  return '#67E8F9';
 }
 
 function formatMetaCounter(stepCount: number, elapsedSec: number): string {
-  if (stepCount > 0 && elapsedSec > 0) {
-    return `#${stepCount} · ${elapsedSec}s`;
+  const stepText = stepCount > 0 ? `#${stepCount < 10 ? '0' : ''}${stepCount}` : '';
+  const timeText = elapsedSec > 0 ? `${elapsedSec}s` : '';
+  if (stepText.length > 0 && timeText.length > 0) {
+    return `${stepText} · ${timeText}`;
   }
-  if (stepCount > 0) {
-    return `#${stepCount}`;
+  if (stepText.length > 0) {
+    return stepText;
   }
-  if (elapsedSec > 0) {
-    return `${elapsedSec}s`;
+  if (timeText.length > 0) {
+    return timeText;
   }
-  return 'Swai';
+  return 'SWAI';
 }
 
 @Builder
 function ThinkingCapsuleBuilder(params: CapsuleUiParams) {
-  Column() {
-    // Top 3vp gradient accent hairline (full-bleed inside PiP system mask)
+  Stack({ alignContent: Alignment.TopStart }) {
+    // Subtle top-right radial ambient glow
     Row()
-      .width('100%')
-      .height(3)
-      .linearGradient({
-        direction: GradientDirection.Right,
-        colors: capsuleAccentColors(params.status)
-      })
+      .width(120)
+      .height(56)
+      .borderRadius(60)
+      .backgroundColor(capsulePillBg(params.status))
+      .opacity(0.45)
+      .position({ x: '62%', y: -24 })
 
     Column({ space: 6 }) {
-      // Header bar: mini status glyph + tinted pill + target app + step/time counter
+      // Top telemetry bar: status pulse + label + app + monospace counter
       Row({ space: 6 }) {
+        // Status indicator
         if (params.status === 'done') {
-          Text('✓')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .textAlign(TextAlign.Center)
-            .width(18)
-            .height(18)
-            .borderRadius(9)
-            .backgroundColor('#10B981')
+          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+            .fontSize(15)
+            .fontColor([capsuleAccentColor(params.status)])
         } else if (params.status === 'error') {
-          Text('!')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .textAlign(TextAlign.Center)
-            .width(18)
-            .height(18)
-            .borderRadius(9)
-            .backgroundColor('#EF4444')
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
+            .fontSize(15)
+            .fontColor([capsuleAccentColor(params.status)])
         } else {
-          Stack({ alignContent: Alignment.BottomEnd }) {
-            Image($r('app.media.startIcon'))
-              .width(18)
-              .height(18)
-              .borderRadius(5)
+          Stack({ alignContent: Alignment.Center }) {
+            Circle({ width: 14, height: 14 })
+              .fill(capsulePillBg(params.status))
             Circle({ width: 6, height: 6 })
-              .fill('#38BDF8')
+              .fill(capsuleAccentColor(params.status))
           }
-          .width(18)
-          .height(18)
+          .width(15)
+          .height(15)
         }
 
-        Text(`${params.badgeLabel}${capsuleDots(params.status, params.animTick)}`)
+        Text(params.badgeLabel)
           .fontSize(10)
           .fontWeight(FontWeight.Bold)
           .fontColor(capsulePillColor(params.status))
           .padding({ left: 7, right: 7, top: 2, bottom: 2 })
           .backgroundColor(capsulePillBg(params.status))
-          .borderRadius(10)
+          .borderRadius(6)
+          .border({ width: 0.5, color: capsulePillBg(params.status) })
 
         if (params.appLabel.length > 0) {
           Text(params.appLabel)
             .fontSize(11)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#CBD5E1')
+            .fontColor('#94A3B8')
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -195,22 +172,24 @@ function ThinkingCapsuleBuilder(params: CapsuleUiParams) {
 
         Text(formatMetaCounter(params.stepCount, params.elapsedSec))
           .fontSize(10)
+          .fontFamily('monospace')
           .fontWeight(FontWeight.Medium)
-          .fontColor('#94A3B8')
+          .fontColor('#CBD5E1')
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .backgroundColor('#1E293B80')
-          .borderRadius(8)
+          .backgroundColor('#14FFFFFF')
+          .borderRadius(6)
+          .border({ width: 0.5, color: '#24FFFFFF' })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      // Center primary action / completion headline
+      // Center primary headline
       Column() {
         Text(params.headline)
-          .fontSize(14)
+          .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor('#F8FAFC')
-          .lineHeight(18)
+          .lineHeight(20)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -220,26 +199,42 @@ function ThinkingCapsuleBuilder(params: CapsuleUiParams) {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Start)
 
-      // Bottom micro caption
-      Text(params.subtext)
-        .fontSize(10)
-        .fontColor(params.status === 'done' ? '#6EE7B7' : '#94A3B8')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      // Bottom hairline progress + micro caption
+      Column({ space: 5 }) {
+        Row() {
+          Row()
+            .width(params.status === 'running' ? `${30 + (params.animTick % 4) * 18}%` : '100%')
+            .height(2)
+            .borderRadius(1)
+            .backgroundColor(capsuleAccentColor(params.status))
+        }
         .width('100%')
+        .height(2)
+        .borderRadius(1)
+        .backgroundColor('#1AFFFFFF')
+
+        Text(params.subtext)
+          .fontSize(10)
+          .fontColor(params.status === 'done' ? '#6EE7B7' : '#64748B')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .width('100%')
     }
-    .layoutWeight(1)
     .width('100%')
-    .padding({ left: 14, right: 14, top: 9, bottom: 10 })
+    .height('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
     .justifyContent(FlexAlign.SpaceBetween)
     .alignItems(HorizontalAlign.Start)
   }
   .width('100%')
   .height('100%')
   .linearGradient({
-    angle: 135,
+    angle: 145,
     colors: capsuleBgColors(params.status)
   })
+  .border({ width: 0.8, color: '#24FFFFFF' })
 }
 
 class ThinkingCapsuleNodeController extends NodeController {
@@ -282,6 +277,7 @@ export class ThinkingCapsuleManager {
   private inBackground: boolean = false;
   private turnActive: boolean = false;
   private automationActive: boolean = false;
+  private externalAutomationUsed: boolean = false;
   private activeToolDepth: number = 0;
 
   private params: CapsuleUiParams = new CapsuleUiParams();
@@ -291,6 +287,7 @@ export class ThinkingCapsuleManager {
   private dismissTimer: number = -1;
   private dismissCountdownSec: number = 0;
   private safetyIdleTimer: number = -1;
+  private returnToSwaiTimer: number = -1;
 
   // Tier 1: LiveViewKit
   private liveViewSupported: boolean | null = null;
@@ -385,6 +382,11 @@ export class ThinkingCapsuleManager {
     if (!this.pipActive && !this.pipStarting) {
       return false;
     }
+    // HarmonyOS NEXT forbids calling startPiP() while the app is in background;
+    // stopping PiP in background would prevent it from ever restoring.
+    if (this.inBackground) {
+      return false;
+    }
     this.temporarilyHidden = true;
     hilog.debug(DOMAIN, TAG, 'Temporarily hiding PiP capsule for %{public}s', reason);
     this.stopPiP();
@@ -427,6 +429,8 @@ export class ThinkingCapsuleManager {
   }
 
   prepareForExternalApp(bundleOrApp: string): void {
+    this.externalAutomationUsed = true;
+    this.clearReturnToSwaiTimer();
     if (!this.enabled) {
       return;
     }
@@ -489,6 +493,8 @@ export class ThinkingCapsuleManager {
   }
 
   onTurnStart(): void {
+    this.externalAutomationUsed = false;
+    this.clearReturnToSwaiTimer();
     if (!this.enabled) {
       return;
     }
@@ -533,6 +539,10 @@ export class ThinkingCapsuleManager {
   }
 
   onToolStart(toolName: string, argsJson: string): void {
+    this.clearReturnToSwaiTimer();
+    if (this.isExternalAutomationTool(toolName, argsJson)) {
+      this.externalAutomationUsed = true;
+    }
     if (!this.enabled) {
       return;
     }
@@ -592,7 +602,15 @@ export class ThinkingCapsuleManager {
   }
 
   onTurnComplete(summary: string): void {
+    const shouldReturnToSwai = (this.externalAutomationUsed || this.automationActive) && this.inBackground;
+    this.externalAutomationUsed = false;
     if (!this.enabled) {
+      this.turnActive = false;
+      this.automationActive = false;
+      this.activeToolDepth = 0;
+      if (shouldReturnToSwai) {
+        this.scheduleReturnToSwai(450);
+      }
       return;
     }
     this.clearSafetyIdleTimer();
@@ -609,6 +627,9 @@ export class ThinkingCapsuleManager {
     this.params.status = 'done';
     this.params.badgeLabel = '已完成';
     this.params.headline = cleanSummary.length > 0 ? `✓ ${cleanSummary}` : '✓ 任务已执行完成';
+    if (shouldReturnToSwai) {
+      this.params.subtext = '正在返回 Swai...';
+    }
     this.nodeController.updateParams(this.params);
 
     const hasFloatingVisible = this.inBackground || this.pipActive || this.liveViewActive || this.notificationActive;
@@ -623,12 +644,24 @@ export class ThinkingCapsuleManager {
       this.scheduleLiveViewStop(3000);
     });
     this.publishCompletionNotification(false, '');
-    this.startAutoDismissCountdown(DONE_AUTO_DISMISS_SEC);
+    if (shouldReturnToSwai) {
+      this.scheduleReturnToSwai(450);
+    } else {
+      this.startAutoDismissCountdown(DONE_AUTO_DISMISS_SEC);
+    }
     this.syncAppStorage();
   }
 
   onTurnError(reason: string): void {
+    const shouldReturnToSwai = (this.externalAutomationUsed || this.automationActive) && this.inBackground;
+    this.externalAutomationUsed = false;
     if (!this.enabled) {
+      this.turnActive = false;
+      this.automationActive = false;
+      this.activeToolDepth = 0;
+      if (shouldReturnToSwai) {
+        this.scheduleReturnToSwai(600);
+      }
       return;
     }
     this.clearSafetyIdleTimer();
@@ -643,6 +676,9 @@ export class ThinkingCapsuleManager {
     this.params.status = 'error';
     this.params.badgeLabel = '已中断';
     this.params.headline = clipped.length > 0 ? `执行中断: ${clipped}` : '任务执行已中断';
+    if (shouldReturnToSwai) {
+      this.params.subtext = '正在返回 Swai...';
+    }
     this.nodeController.updateParams(this.params);
 
     const hasFloatingVisible = this.inBackground || this.pipActive || this.liveViewActive || this.notificationActive;
@@ -654,7 +690,11 @@ export class ThinkingCapsuleManager {
 
     this.stopLiveViewSurface();
     this.publishCompletionNotification(true, clipped);
-    this.startAutoDismissCountdown(ERROR_AUTO_DISMISS_SEC);
+    if (shouldReturnToSwai) {
+      this.scheduleReturnToSwai(600);
+    } else {
+      this.startAutoDismissCountdown(ERROR_AUTO_DISMISS_SEC);
+    }
     this.syncAppStorage();
   }
 
@@ -666,6 +706,7 @@ export class ThinkingCapsuleManager {
     this.inBackground = false;
     this.clearDismissTimer();
     this.clearLiveViewStopTimer();
+    this.clearReturnToSwaiTimer();
     this.setPipAutoStart(false);
 
     if (this.pipActive || this.pipStarting) {
@@ -1147,11 +1188,107 @@ export class ThinkingCapsuleManager {
     }
   }
 
+  private isExternalAutomationTool(toolName: string, argsJson: string): boolean {
+    if (toolName === 'ui') {
+      try {
+        const parsed = JSON.parse(argsJson || '{}') as Record<string, Object>;
+        const action = typeof parsed['action'] === 'string' ? (parsed['action'] as string).trim() : '';
+        if (
+          action === 'hide_overlay' ||
+          action === 'show_overlay' ||
+          action === 'minimize_overlay' ||
+          action === 'show_browser_overlay' ||
+          action === 'list_apps'
+        ) {
+          return false;
+        }
+      } catch (_err) {
+        // treat malformed ui tool args conservatively as external automation
+      }
+      return true;
+    }
+    if (toolName === 'bash') {
+      try {
+        const parsed = JSON.parse(argsJson || '{}') as Record<string, Object>;
+        const cmd = typeof parsed['command'] === 'string' ? (parsed['command'] as string) : '';
+        const ownBundle = this.context ? this.context.applicationInfo.name : 'com.shuwei.shellbridge';
+        if (cmd.includes('uitest uiInput') || cmd.includes('uinput')) {
+          return true;
+        }
+        if (cmd.includes('aa start') && !cmd.includes(ownBundle)) {
+          return true;
+        }
+      } catch (_err) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private scheduleReturnToSwai(delayMs: number = 450): void {
+    this.clearReturnToSwaiTimer();
+    this.returnToSwaiTimer = setTimeout(() => {
+      this.returnToSwaiTimer = -1;
+      if (!this.inBackground) {
+        return;
+      }
+      void this.bringSwaiToForeground();
+    }, delayMs);
+  }
+
+  private clearReturnToSwaiTimer(): void {
+    if (this.returnToSwaiTimer !== -1) {
+      clearTimeout(this.returnToSwaiTimer);
+      this.returnToSwaiTimer = -1;
+    }
+  }
+
+  private async bringSwaiToForeground(): Promise<void> {
+    if (!this.inBackground) {
+      return;
+    }
+    const bundleName = this.context ? this.context.applicationInfo.name : 'com.shuwei.shellbridge';
+    hilog.info(DOMAIN, TAG, 'Returning to Swai foreground (%{public}s) after external app task', bundleName);
+    try {
+      const res = await BridgeController.getInstance().exec(
+        `aa start -a EntryAbility -b ${bundleName}`,
+        '',
+        5
+      );
+      if (res.ok) {
+        return;
+      }
+      hilog.warn(DOMAIN, TAG, 'aa start return to Swai failed: %{public}s', res.error || res.output);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'BridgeController return to Swai threw: %{public}s', String(err));
+    }
+
+    // Fallback: attempt direct startAbility if bridge is unavailable
+    if (this.context) {
+      try {
+        const want: Want = {
+          bundleName: bundleName,
+          abilityName: 'EntryAbility'
+        };
+        await this.context.startAbility(want);
+        return;
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Fallback startAbility return to Swai failed: %{public}s', String(err));
+      }
+    }
+
+    // If returning to foreground failed, fall back to normal auto-dismiss countdown
+    if (this.inBackground && this.enabled && (this.pipActive || this.liveViewActive || this.notificationActive)) {
+      this.startAutoDismissCountdown(this.params.status === 'done' ? DONE_AUTO_DISMISS_SEC : ERROR_AUTO_DISMISS_SEC);
+    }
+  }
+
   private clearAllTimers(): void {
     this.stopTicker();
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
+    this.clearReturnToSwaiTimer();
   }
 
   private resolveAppLabel(bundleOrApp: string): string {

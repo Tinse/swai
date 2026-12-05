@@ -153,9 +153,23 @@ export class DshToolBridge {
 
     const isScreenCaptureCmd = toolName === 'bash' &&
       (actionDesc.includes('snapshot_display') || actionDesc.includes('uitest screenCap'));
-    let hidCapsuleForCapture = false;
-    if (isScreenCaptureCmd) {
-      hidCapsuleForCapture = await ThinkingCapsuleManager.getInstance().temporaryHideForAction('capture_screen');
+    const isBashUiInputCmd = toolName === 'bash' &&
+      (actionDesc.includes('uitest uiInput') || actionDesc.includes('uinput'));
+    const isUiScreenAction = toolName === 'ui' && (
+      actionDesc === 'find_and_click' ||
+      actionDesc === 'click_point' ||
+      actionDesc === 'click_anchor' ||
+      actionDesc === 'input_text' ||
+      actionDesc === 'run_sequence' ||
+      actionDesc === 'swipe' ||
+      actionDesc === 'ocr' ||
+      actionDesc === 'dump_tree'
+    );
+    let hidCapsuleForAction = false;
+    if (isScreenCaptureCmd || isBashUiInputCmd || isUiScreenAction) {
+      hidCapsuleForAction = await ThinkingCapsuleManager.getInstance().temporaryHideForAction(
+        isScreenCaptureCmd ? 'capture_screen' : `${toolName}:${actionDesc}`
+      );
     }
 
     let result: ToolResult;
@@ -170,7 +184,7 @@ export class DshToolBridge {
         isError: true
       };
     } finally {
-      if (hidCapsuleForCapture) {
+      if (hidCapsuleForAction) {
         ThinkingCapsuleManager.getInstance().restoreAfterTemporaryHide();
       }
     }
