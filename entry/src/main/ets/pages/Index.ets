@@ -16,6 +16,7 @@ import webview from '@ohos.web.webview';
 
 import { BridgeController } from '../common/BridgeController';
 import {
+  getDebugPhaseSummary,
   HdcDebugPhase,
   HdcDebugSnapshot,
   isValidPortInput,
@@ -63,7 +64,9 @@ import { BrowserHomeView } from '../browser/BrowserHomeView';
 import { BrowserFloatingPip } from '../browser/BrowserFloatingPip';
 import { SideDrawer } from '../components/SideDrawer';
 import { DeveloperDebugGuide } from '../components/DeveloperDebugGuide';
+import { AboutPage } from '../components/AboutPage';
 import { BackgroundKeepAliveManager } from '../service/BackgroundKeepAliveManager';
+import { AppUpdateManager } from '../service/AppUpdateManager';
 
 export interface ExtractedFileRef {
   path: string;
@@ -142,6 +145,8 @@ struct Index {
   @State private uidVerified: boolean = false;
   @State private uidInfo: string = '';
   @State private isDebugGuideOpen: boolean = false;
+  @State private isAboutOpen: boolean = false;
+  @StorageProp('appUpdateShowBadge') appUpdateShowBadge: boolean = false;
   @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0;
   private waitingForSettingsReturn: boolean = false;
   private lastAutoRecheckMs: number = 0;
@@ -327,6 +332,9 @@ struct Index {
     this.tryAutoConnect();
     this.initAgent();
     BackgroundKeepAliveManager.getInstance().ensureStarted();
+    setTimeout(() => {
+      AppUpdateManager.getInstance().checkForUpdates(false).catch(() => {});
+    }, 1500);
   }
 
   private loadDshUrl(url: string): void {
@@ -514,6 +522,22 @@ struct Index {
       AgentWorkspace.getInstance().requestStoragePermissionsOnce(this.context);
     }
     this.triggerForegroundRecheckIfNeeded();
+  }
+
+  onBackPress(): boolean {
+    if (this.isAboutOpen) {
+      this.isAboutOpen = false;
+      return true;
+    }
+    if (this.isDebugGuideOpen) {
+      this.isDebugGuideOpen = false;
+      return true;
+    }
+    if (this.isDrawerOpen) {
+      this.isDrawerOpen = false;
+      return true;
+    }
+    return false;
   }
 
   onAppForegroundTick(): void {
@@ -4471,6 +4495,10 @@ struct Index {
             Circle({ width: 6, height: 6 })
               .fill(this.debugPhase === 'auth_rejected' ? $r('sys.color.warning') : $r('sys.color.alert'))
               .margin({ top: 5, right: 4 })
+          } else if (this.appUpdateShowBadge) {
+            Circle({ width: 6, height: 6 })
+              .fill($r('sys.color.icon_emphasize'))
+              .margin({ top: 5, right: 4 })
           }
         }
         .width(22)
@@ -4541,6 +4569,10 @@ struct Index {
           this.isDrawerOpen = false;
           this.runDeferredInit();
           this.isDebugGuideOpen = true;
+        },
+        onOpenAbout: () => {
+          this.isDrawerOpen = false;
+          this.isAboutOpen = true;
         }
       })
 
@@ -4576,6 +4608,17 @@ struct Index {
         },
         onDisconnect: () => {
           this.disconnectBridge();
+        }
+      })
+
+      // 6. About Swai & Update Center (Mika-inspired 3-tier update experience)
+      AboutPage({
+        isOpen: this.isAboutOpen,
+        debugSummaryText: getDebugPhaseSummary(this.connected ? 'connected' : this.debugPhase, this.debugPort).headerText,
+        debugPort: this.debugPort,
+        dshReady: this.isDshReady,
+        onClose: () => {
+          this.isAboutOpen = false;
         }
       })
 

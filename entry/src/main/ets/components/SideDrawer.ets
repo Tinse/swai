@@ -7,7 +7,6 @@
  */
 
 import hilog from '@ohos.hilog';
-import { common, Want } from '@kit.AbilityKit';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { BackgroundKeepAliveManager, KeepAliveMode } from '../service/BackgroundKeepAliveManager';
@@ -63,18 +62,19 @@ export struct SideDrawer {
   @Prop debugPort: number = 0;
   @Prop @Watch('onCurrentActivePageChange') currentActivePage: string = 'dsh'; // 'console' | 'dsh' | 'browser'
   @State private activePage: string = 'dsh';
-  @State private isAboutOpen: boolean = false;
   @State private showKeepAliveMenu: boolean = false;
   @StorageProp('bgKeepAliveMode') bgKeepAliveMode: KeepAliveMode = 'location';
   @StorageProp('bgKeepAliveActive') bgKeepAliveActive: boolean = false;
   @StorageProp('bgKeepAliveStatusText') bgKeepAliveStatusText: string = '准备启动';
   @StorageProp('thinkingCapsuleEnabled') thinkingCapsuleEnabled: boolean = true;
   @StorageProp('thinkingCapsuleSurface') thinkingCapsuleSurface: string = '待命就绪';
+  @StorageProp('appUpdateShowBadge') appUpdateShowBadge: boolean = false;
 
   onClose?: () => void = undefined;
   onSelectPage?: (page: 'console' | 'dsh' | 'browser') => void = undefined;
   onOpenUrl?: (url: string) => void = undefined;
   onOpenDebugGuide?: () => void = undefined;
+  onOpenAbout?: () => void = undefined;
 
   private getEffectivePhase(): HdcDebugPhase {
     return this.shellConnected ? 'connected' : this.debugPhase;
@@ -82,25 +82,6 @@ export struct SideDrawer {
 
   private getDebugSummary(): DebugPhaseUiCopy {
     return getDebugPhaseSummary(this.getEffectivePhase(), this.debugPort);
-  }
-
-  private openExternalBrowser(url: string): void {
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
-    if (!ctx) {
-      hilog.warn(0x3F00, 'SideDrawer', 'openExternalBrowser: host context unavailable');
-      return;
-    }
-    ctx.openLink(url, { appLinkingOnly: false }).catch((openErr: Object) => {
-      hilog.warn(0x3F00, 'SideDrawer', 'openLink failed, falling back to startAbility: %{public}s', JSON.stringify(openErr));
-      const want: Want = {
-        action: 'ohos.want.action.viewData',
-        entities: ['entity.system.browsable'],
-        uri: url
-      };
-      ctx.startAbility(want).catch((startErr: Object) => {
-        hilog.warn(0x3F00, 'SideDrawer', 'startAbility external browser failed: %{public}s', JSON.stringify(startErr));
-      });
-    });
   }
 
   private getStatusDotColor(): ResourceColor {
@@ -255,10 +236,6 @@ export struct SideDrawer {
           .height('100%')
           .backgroundColor('rgba(0, 0, 0, 0.35)')
           .onClick(() => {
-            if (this.isAboutOpen) {
-              this.isAboutOpen = false;
-              return;
-            }
             if (this.onClose) {
               this.onClose();
             }
@@ -533,22 +510,30 @@ export struct SideDrawer {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
 
-        // Lightweight Native Footer (No heavy borders or Tailwind pills)
+        // Lightweight Native Footer (Mika-inspired "关于 Swai •" non-intrusive update badge)
         Row() {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.info_circle'))
               .fontSize(16)
               .fontColor([$r('sys.color.icon_secondary')])
-            Text('关于')
+            Text('关于 Swai')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_secondary'))
+
+            if (this.appUpdateShowBadge) {
+              Circle({ width: 7, height: 7 })
+                .fill($r('sys.color.alert'))
+            }
           }
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
           .borderRadius(12)
+          .alignItems(VerticalAlign.Center)
           .clickEffect({ level: ClickEffectLevel.LIGHT })
           .onClick(() => {
-            this.isAboutOpen = true;
+            if (this.onOpenAbout) {
+              this.onOpenAbout();
+            }
           })
         }
         .width('100%')
@@ -563,131 +548,6 @@ export struct SideDrawer {
       .shadow({ radius: 28, color: 'rgba(0, 0, 0, 0.14)', offsetX: 4, offsetY: 0 })
       .offset({ x: this.isOpen ? 0 : -360 })
       .animation({ duration: 260, curve: Curve.FastOutSlowIn })
-
-      // 3. About Modal Overlay (Clean HarmonyOS Native Dialog)
-      if (this.isAboutOpen) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('rgba(0, 0, 0, 0.45)')
-            .onClick(() => {
-              this.isAboutOpen = false;
-            })
-
-          Column({ space: 16 }) {
-            Column({ space: 6 }) {
-              Image($r('app.media.startIcon'))
-                .width(58)
-                .height(58)
-                .borderRadius(14)
-
-              Text('Swai')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('sys.color.font_primary'))
-                .margin({ top: 4 })
-
-              Text('v1.0.1 · 枢维智能')
-                .fontSize(12)
-                .fontColor($r('sys.color.font_secondary'))
-            }
-            .alignItems(HorizontalAlign.Center)
-            .width('100%')
-
-            Text('面向 HarmonyOS NEXT 的端侧个人智能体与系统自动化平台，端侧数据不离机，全流程开源。')
-              .fontSize(13)
-              .fontColor($r('sys.color.font_secondary'))
-              .lineHeight(20)
-              .textAlign(TextAlign.Center)
-
-            // Native inset info group
-            Column() {
-              Row() {
-                Text('开源仓库')
-                  .fontSize(14)
-                  .fontColor($r('sys.color.font_primary'))
-                Blank()
-                Text('shuwei-ai/swai')
-                  .fontSize(13)
-                  .fontColor($r('sys.color.icon_emphasize'))
-                  .margin({ right: 4 })
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(16)
-                  .fontColor([$r('sys.color.icon_tertiary')])
-              }
-              .width('100%')
-              .height(44)
-              .padding({ left: 14, right: 12 })
-              .alignItems(VerticalAlign.Center)
-              .clickEffect({ level: ClickEffectLevel.LIGHT })
-              .onClick(() => {
-                this.isAboutOpen = false;
-                this.openExternalBrowser('https://github.com/shuwei-ai/swai');
-              })
-
-              Divider()
-                .color($r('sys.color.comp_divider'))
-                .strokeWidth(0.5)
-                .margin({ left: 14, right: 14 })
-
-              Row() {
-                Text('开源协议')
-                  .fontSize(14)
-                  .fontColor($r('sys.color.font_primary'))
-                Blank()
-                Text('Apache-2.0')
-                  .fontSize(13)
-                  .fontColor($r('sys.color.font_secondary'))
-              }
-              .width('100%')
-              .height(44)
-              .padding({ left: 14, right: 14 })
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .backgroundColor($r('sys.color.background_secondary'))
-            .borderRadius(16)
-
-            Row({ space: 10 }) {
-              Button('访问仓库')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .height(40)
-                .layoutWeight(1)
-                .borderRadius(20)
-                .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .fontColor($r('sys.color.font_primary'))
-                .onClick(() => {
-                  this.isAboutOpen = false;
-                  this.openExternalBrowser('https://github.com/shuwei-ai/swai');
-                })
-
-              Button('知道了')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .height(40)
-                .layoutWeight(1)
-                .borderRadius(20)
-                .backgroundColor($r('sys.color.icon_emphasize'))
-                .fontColor($r('sys.color.font_on_primary'))
-                .onClick(() => {
-                  this.isAboutOpen = false;
-                })
-            }
-            .width('100%')
-          }
-          .width('84%')
-          .constraintSize({ maxWidth: 340 })
-          .padding(22)
-          .backgroundColor($r('sys.color.comp_background_list_card'))
-          .borderRadius(24)
-          .shadow({ radius: 28, color: 'rgba(0, 0, 0, 0.18)', offsetY: 8 })
-        }
-        .width('100%')
-        .height('100%')
-        .animation({ duration: 200, curve: Curve.EaseInOut })
-      }
     }
     .width('100%')
     .height('100%')

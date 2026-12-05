@@ -10,6 +10,7 @@ import { ThinkingCapsuleManager } from '../window/ThinkingCapsuleManager';
 import { AgentWorkspace } from '../agent/tools/AgentWorkspace';
 import { DshAgentManager } from '../agent/dsh/DshAgentManager';
 import { BackgroundKeepAliveManager } from '../service/BackgroundKeepAliveManager';
+import { AppUpdateManager } from '../service/AppUpdateManager';
 
 const TAG: string = 'SwShell';
 const DOMAIN: number = 0x3201;
@@ -49,6 +50,7 @@ export default class EntryAbility extends UIAbility {
     FloatWindowManager.getInstance().init(this.context);
     ThinkingCapsuleManager.getInstance().init(this.context);
     BackgroundKeepAliveManager.getInstance().init(this.context);
+    AppUpdateManager.getInstance().init(this.context);
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
