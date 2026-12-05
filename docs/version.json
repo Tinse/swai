@@ -1,0 +1,11 @@
+{
+  "version": "1.0.5",
+  "versionCode": 1000005,
+  "tag": "v1.0.5",
+  "downloadUrl": "https://github.com/shuwei-ai/swai/releases/download/v1.0.5/Swai-1.0.5-unsigned.hap",
+  "mirrors": [
+    "https://cdn.gh-proxy.org/https://github.com/shuwei-ai/swai/releases/download/v1.0.5/Swai-1.0.5-unsigned.hap",
+    "https://github.ednovas.xyz/https://github.com/shuwei-ai/swai/releases/download/v1.0.5/Swai-1.0.5-unsigned.hap"
+  ],
+  "releaseUrl": "https://github.com/shuwei-ai/swai/releases/tag/v1.0.5"
+}
