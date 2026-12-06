@@ -12,6 +12,7 @@ import { BrowserPipState, FavoriteSiteItem, RecentPageItem } from './BrowserPipS
 
 @Component
 export struct BrowserHomeView {
+  @Prop showHeader: boolean = true;
   onBack?: () => void = undefined;
   onLaunchUrl?: (url: string) => void = undefined;
 
@@ -67,37 +68,40 @@ export struct BrowserHomeView {
 
   build() {
     Column() {
-      // 1. DSH-style Clean Top Bar
-      Row() {
-        Button({ type: ButtonType.Normal }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(18)
-            .fontColor([$r('sys.color.icon_primary')])
-        }
-        .width(34)
-        .height(34)
-        .padding(0)
-        .borderRadius(8)
-        .backgroundColor(Color.Transparent)
-        .clickEffect({ level: ClickEffectLevel.LIGHT })
-        .onClick(() => {
-          if (this.onBack) {
-            this.onBack();
+      // 1. DSH-style Clean Top Bar (hidden when embedded under unified shell top bar)
+      if (this.showHeader) {
+        Row() {
+          Button({ type: ButtonType.Normal }) {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(18)
+              .fontColor([$r('sys.color.icon_primary')])
           }
-        })
+          .width(34)
+          .height(34)
+          .padding(0)
+          .borderRadius(8)
+          .backgroundColor(Color.Transparent)
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .onClick(() => {
+            if (this.onBack) {
+              this.onBack();
+            }
+          })
 
-        Text('浏览器')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_primary'))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Center)
-          .margin({ right: 34 })
+          Text('浏览器')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+            .margin({ right: 34 })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 10, right: 10 })
+        .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .padding({ top: 38, left: 10, right: 10, bottom: 8 })
-      .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
-      .alignItems(VerticalAlign.Center)
 
       // Scrollable Content
       Scroll() {
@@ -339,11 +343,14 @@ export struct BrowserHomeView {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: 24 })
+          .padding({ left: 16, right: 16, top: 14, bottom: 24 })
         }
       }
       .width('100%')
       .layoutWeight(1)
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')

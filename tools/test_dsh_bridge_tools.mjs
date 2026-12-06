@@ -339,7 +339,7 @@ async function runTests() {
     ]) {
       assert.ok(key in uiTool.parameters.properties, `ui tool missing parameter: ${key}`);
     }
-    for (const act of ['hide_overlay', 'show_overlay', 'minimize_overlay', 'run_sequence', 'click_anchor', 'ocr', 'list_apps']) {
+    for (const act of ['run_sequence', 'click_anchor', 'ocr', 'list_apps']) {
       assert.ok(uiTool.parameters.properties.action.enum.includes(act), `ui tool missing action: ${act}`);
     }
 

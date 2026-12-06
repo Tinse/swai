@@ -9,7 +9,6 @@ import { UiBounds, UiLayoutParser, UiNode, UiNodeQuery, UiTreeParseResult } from
 import { VisualAffordanceEngine } from './VisualAffordanceEngine';
 import { PhoneOcr, OcrRoiBounds } from '../ocr/PhoneOcr';
 import { AppKnowledgeBase } from '../knowledge/AppKnowledgeBase';
-import { FloatWindowManager } from '../../window/FloatWindowManager';
 import { CapsuleScreenRect, ThinkingCapsuleManager } from '../../window/ThinkingCapsuleManager';
 import { BrowserManager } from '../../browser/BrowserManager';
 import common from '@ohos.app.ability.common';
@@ -94,7 +93,7 @@ export class UiTool {
     const props: Record<string, ToolProperty> = {
       'action': new ToolProperty(
         'string',
-        'UI action to perform: "dump_tree", "find_and_click", "click_point", "click_anchor", "input_text", "run_sequence", "ocr", "swipe", "back", "home", "launch_app", "list_apps", "hide_overlay", "show_overlay", or "minimize_overlay".'
+        'UI action to perform: "dump_tree", "find_and_click", "click_point", "click_anchor", "input_text", "run_sequence", "ocr", "swipe", "back", "home", "launch_app", "list_apps", or "show_browser_overlay".'
       ),
       'use_ocr': new ToolProperty('boolean', 'For dump_tree or find_and_click: supplement or fallback to on-device CoreVision OCR when elements lack accessibility labels (default false, auto-activates on custom/canvas views).'),
       'ref': new ToolProperty('string', 'Direct element reference tag from dump_tree, e.g. "@4" or "4". Eliminates text ambiguity completely.'),
@@ -264,13 +263,6 @@ export class UiTool {
           return await UiTool.handleLaunchApp(toolCallId, args);
         case 'list_apps':
           return await UiTool.handleListApps(toolCallId, args);
-        case 'hide_overlay':
-          try {
-            await FloatWindowManager.getInstance().hideFloatWindow();
-          } catch (_e) {
-            // ignore
-          }
-          return UiTool.ok(toolCallId, 'Float window overlay hidden. Target app interface is now completely unblocked.');
         case 'show_browser_overlay':
           try {
             BrowserManager.getInstance().requestShowOverlay();
@@ -278,20 +270,6 @@ export class UiTool {
             // ignore
           }
           return UiTool.ok(toolCallId, 'Browser view overlay activated and displayed.');
-        case 'show_overlay':
-          try {
-            await FloatWindowManager.getInstance().showFloatWindow(false);
-          } catch (_e) {
-            // ignore
-          }
-          return UiTool.ok(toolCallId, 'Float window overlay restored.');
-        case 'minimize_overlay':
-          try {
-            await FloatWindowManager.getInstance().setCompactMode(true);
-          } catch (_e) {
-            // ignore
-          }
-          return UiTool.ok(toolCallId, 'Float window overlay minimized to compact status pill.');
         default:
           return UiTool.fail(toolCallId, `Unknown ui action: ${action}`);
       }
@@ -312,7 +290,11 @@ export class UiTool {
     const wantSplitScreen = args['split_screen'] === true;
     const isExternalApp = rawBundle !== 'com.shuwei.shellbridge';
     if (isExternalApp && !wantSplitScreen) {
-      ThinkingCapsuleManager.getInstance().prepareForExternalApp(rawBundle);
+      const capsule = ThinkingCapsuleManager.getInstance();
+      capsule.prepareForExternalApp(rawBundle);
+      // The PiP capsule can only be created while Swai's main window is still shown, so
+      // start it before the target app takes over the screen.
+      await capsule.waitUntilCapsuleReadyForBackground();
     }
 
     let launched = false;

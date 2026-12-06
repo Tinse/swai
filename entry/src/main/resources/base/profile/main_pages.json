@@ -1,6 +1,5 @@
 {
   "src": [
-    "pages/Index",
-    "pages/FloatPanel"
+    "pages/Index"
   ]
 }

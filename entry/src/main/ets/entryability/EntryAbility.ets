@@ -5,7 +5,6 @@ import { AbilityConstant } from '@kit.AbilityKit';
 import hilog from '@ohos.hilog';
 import webview from '@ohos.web.webview';
 import { BridgeController } from '../common/BridgeController';
-import { FloatWindowManager } from '../window/FloatWindowManager';
 import { ThinkingCapsuleManager } from '../window/ThinkingCapsuleManager';
 import { AgentWorkspace } from '../agent/tools/AgentWorkspace';
 import { DshAgentManager } from '../agent/dsh/DshAgentManager';
@@ -23,6 +22,7 @@ export default class EntryAbility extends UIAbility {
 
     AppStorage.setOrCreate('abilityContext', this.context);
     AppStorage.setOrCreate('appForegroundTick', 0);
+    AppStorage.setOrCreate('appInBackground', false);
 
     // Pre-warm DSH runtime and embedded Node engine FIRST so libnode.so + Node boot run in parallel
     // with synchronous WebView engine initialization (~190ms) and window creation.
@@ -47,7 +47,6 @@ export default class EntryAbility extends UIAbility {
     } catch (_webInitErr) {}
 
     BridgeController.getInstance().init(this.context);
-    FloatWindowManager.getInstance().init(this.context);
     ThinkingCapsuleManager.getInstance().init(this.context);
     BackgroundKeepAliveManager.getInstance().init(this.context);
     AppUpdateManager.getInstance().init(this.context);
@@ -89,20 +88,19 @@ export default class EntryAbility extends UIAbility {
   onDestroy(): void {
     BackgroundKeepAliveManager.getInstance().stop();
     ThinkingCapsuleManager.getInstance().destroy();
-    FloatWindowManager.getInstance().destroy();
   }
 
   onForeground(): void {
+    AppStorage.setOrCreate('appInBackground', false);
     BackgroundKeepAliveManager.getInstance().onAppForeground();
     ThinkingCapsuleManager.getInstance().onAppForeground();
-    FloatWindowManager.getInstance().onAppForeground();
     const prevTick = AppStorage.get<number>('appForegroundTick') ?? 0;
     AppStorage.setOrCreate('appForegroundTick', prevTick + 1);
   }
 
   onBackground(): void {
+    AppStorage.setOrCreate('appInBackground', true);
     BackgroundKeepAliveManager.getInstance().onAppBackground();
     ThinkingCapsuleManager.getInstance().onAppBackground();
-    FloatWindowManager.getInstance().onAppBackground();
   }
 }

@@ -16,7 +16,6 @@ import { notificationManager } from '@kit.NotificationKit';
 import dataPreferences from '@ohos.data.preferences';
 import hilog from '@ohos.hilog';
 import { AppKnowledgeBase } from '../agent/knowledge/AppKnowledgeBase';
-import { BridgeController } from '../common/BridgeController';
 
 const DOMAIN: number = 0x3206;
 const TAG: string = 'ThinkingCapsule';
@@ -277,8 +276,9 @@ export class ThinkingCapsuleManager {
   private inBackground: boolean = false;
   private turnActive: boolean = false;
   private automationActive: boolean = false;
-  private externalAutomationUsed: boolean = false;
   private activeToolDepth: number = 0;
+  // True while the bridge reports a live LLM request (event 'thinking' ... 'thinking_end').
+  private thinkingInFlight: boolean = false;
 
   private params: CapsuleUiParams = new CapsuleUiParams();
   private turnStartMs: number = 0;
@@ -287,7 +287,6 @@ export class ThinkingCapsuleManager {
   private dismissTimer: number = -1;
   private dismissCountdownSec: number = 0;
   private safetyIdleTimer: number = -1;
-  private returnToSwaiTimer: number = -1;
 
   // Tier 1: LiveViewKit
   private liveViewSupported: boolean | null = null;
@@ -400,7 +399,7 @@ export class ThinkingCapsuleManager {
     }
     this.temporarilyHidden = false;
     if (this.enabled && (this.turnActive || this.automationActive) && this.inBackground) {
-      this.ensurePiPStarted();
+      void this.ensurePiPStarted();
     }
   }
 
@@ -429,8 +428,6 @@ export class ThinkingCapsuleManager {
   }
 
   prepareForExternalApp(bundleOrApp: string): void {
-    this.externalAutomationUsed = true;
-    this.clearReturnToSwaiTimer();
     if (!this.enabled) {
       return;
     }
@@ -485,6 +482,8 @@ export class ThinkingCapsuleManager {
       this.onTurnStart();
     } else if (eventName === 'thinking') {
       this.onAgentThinking();
+    } else if (eventName === 'thinking_end') {
+      this.onAgentThinkingEnd();
     } else if (eventName === 'turn_done') {
       this.onTurnComplete(summary);
     } else if (eventName === 'turn_error') {
@@ -493,8 +492,6 @@ export class ThinkingCapsuleManager {
   }
 
   onTurnStart(): void {
-    this.externalAutomationUsed = false;
-    this.clearReturnToSwaiTimer();
     if (!this.enabled) {
       return;
     }
@@ -523,7 +520,14 @@ export class ThinkingCapsuleManager {
   }
 
   onAgentThinking(): void {
-    if (!this.enabled || !this.turnActive || this.activeToolDepth > 0) {
+    if (!this.enabled) {
+      return;
+    }
+    // A live model request is the authoritative "still working" signal: the idle-done
+    // countdown must not run while it is in flight, even if no output is streaming.
+    this.thinkingInFlight = true;
+    this.clearSafetyIdleTimer();
+    if (!this.turnActive || this.activeToolDepth > 0) {
       return;
     }
     this.lastActivityMs = Date.now();
@@ -538,14 +542,21 @@ export class ThinkingCapsuleManager {
     this.syncAppStorage();
   }
 
-  onToolStart(toolName: string, argsJson: string): void {
-    this.clearReturnToSwaiTimer();
-    if (this.isExternalAutomationTool(toolName, argsJson)) {
-      this.externalAutomationUsed = true;
+  onAgentThinkingEnd(): void {
+    this.thinkingInFlight = false;
+    if (!this.enabled || !this.turnActive || this.activeToolDepth > 0) {
+      return;
     }
+    this.lastActivityMs = Date.now();
+    this.scheduleSafetyIdleDone();
+  }
+
+  onToolStart(toolName: string, argsJson: string): void {
     if (!this.enabled) {
       return;
     }
+    // A running tool means the model stream that produced it has already ended.
+    this.thinkingInFlight = false;
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
@@ -586,6 +597,7 @@ export class ThinkingCapsuleManager {
     if (this.activeToolDepth > 0) {
       this.activeToolDepth -= 1;
     }
+    this.thinkingInFlight = false;
     this.lastActivityMs = Date.now();
     if (isError && this.turnActive) {
       const baseDesc = this.formatToolStep(toolName, argsJson);
@@ -602,15 +614,10 @@ export class ThinkingCapsuleManager {
   }
 
   onTurnComplete(summary: string): void {
-    const shouldReturnToSwai = (this.externalAutomationUsed || this.automationActive) && this.inBackground;
-    this.externalAutomationUsed = false;
     if (!this.enabled) {
       this.turnActive = false;
       this.automationActive = false;
       this.activeToolDepth = 0;
-      if (shouldReturnToSwai) {
-        this.scheduleReturnToSwai(450);
-      }
       return;
     }
     this.clearSafetyIdleTimer();
@@ -618,6 +625,7 @@ export class ThinkingCapsuleManager {
     this.turnActive = false;
     this.automationActive = false;
     this.activeToolDepth = 0;
+    this.thinkingInFlight = false;
     this.setPipAutoStart(false);
 
     if (this.turnStartMs > 0) {
@@ -627,9 +635,6 @@ export class ThinkingCapsuleManager {
     this.params.status = 'done';
     this.params.badgeLabel = '已完成';
     this.params.headline = cleanSummary.length > 0 ? `✓ ${cleanSummary}` : '✓ 任务已执行完成';
-    if (shouldReturnToSwai) {
-      this.params.subtext = '正在返回 Swai...';
-    }
     this.nodeController.updateParams(this.params);
 
     const hasFloatingVisible = this.inBackground || this.pipActive || this.liveViewActive || this.notificationActive;
@@ -644,24 +649,15 @@ export class ThinkingCapsuleManager {
       this.scheduleLiveViewStop(3000);
     });
     this.publishCompletionNotification(false, '');
-    if (shouldReturnToSwai) {
-      this.scheduleReturnToSwai(450);
-    } else {
-      this.startAutoDismissCountdown(DONE_AUTO_DISMISS_SEC);
-    }
+    this.startAutoDismissCountdown(DONE_AUTO_DISMISS_SEC);
     this.syncAppStorage();
   }
 
   onTurnError(reason: string): void {
-    const shouldReturnToSwai = (this.externalAutomationUsed || this.automationActive) && this.inBackground;
-    this.externalAutomationUsed = false;
     if (!this.enabled) {
       this.turnActive = false;
       this.automationActive = false;
       this.activeToolDepth = 0;
-      if (shouldReturnToSwai) {
-        this.scheduleReturnToSwai(600);
-      }
       return;
     }
     this.clearSafetyIdleTimer();
@@ -669,6 +665,7 @@ export class ThinkingCapsuleManager {
     this.turnActive = false;
     this.automationActive = false;
     this.activeToolDepth = 0;
+    this.thinkingInFlight = false;
     this.setPipAutoStart(false);
 
     const shortErr = reason.replace(/\s+/g, ' ').trim();
@@ -676,9 +673,6 @@ export class ThinkingCapsuleManager {
     this.params.status = 'error';
     this.params.badgeLabel = '已中断';
     this.params.headline = clipped.length > 0 ? `执行中断: ${clipped}` : '任务执行已中断';
-    if (shouldReturnToSwai) {
-      this.params.subtext = '正在返回 Swai...';
-    }
     this.nodeController.updateParams(this.params);
 
     const hasFloatingVisible = this.inBackground || this.pipActive || this.liveViewActive || this.notificationActive;
@@ -690,11 +684,7 @@ export class ThinkingCapsuleManager {
 
     this.stopLiveViewSurface();
     this.publishCompletionNotification(true, clipped);
-    if (shouldReturnToSwai) {
-      this.scheduleReturnToSwai(600);
-    } else {
-      this.startAutoDismissCountdown(ERROR_AUTO_DISMISS_SEC);
-    }
+    this.startAutoDismissCountdown(ERROR_AUTO_DISMISS_SEC);
     this.syncAppStorage();
   }
 
@@ -706,7 +696,6 @@ export class ThinkingCapsuleManager {
     this.inBackground = false;
     this.clearDismissTimer();
     this.clearLiveViewStopTimer();
-    this.clearReturnToSwaiTimer();
     this.setPipAutoStart(false);
 
     if (this.pipActive || this.pipStarting) {
@@ -847,25 +836,48 @@ export class ThinkingCapsuleManager {
     }
   }
 
-  private ensurePiPStarted(): void {
-    if (!this.enabled || !this.pipController || this.pipActive || this.pipStarting) {
+  /**
+   * Must be awaited while Swai is still in the foreground, right before an external app is
+   * launched. The window manager only creates the PiP window while the main window is shown
+   * ("ValidatePiPCreateParams: mainWindow is not shown"), i.e. once onBackground has fired it
+   * is already too late.
+   */
+  async waitUntilCapsuleReadyForBackground(): Promise<void> {
+    if (!this.enabled || !this.context || !this.uiContext || this.inBackground) {
       return;
     }
+    if (this.pipActive) {
+      return;
+    }
+    await this.ensurePipController();
+    this.setPipAutoStart(true);
+    // Bounded head start so a slow startPiP never blocks the automation for long.
+    await Promise.race([this.ensurePiPStarted(), new Promise<void>((resolve) => setTimeout(resolve, 600))]);
+  }
+
+  private ensurePiPStarted(): Promise<void> {
+    if (!this.enabled || !this.pipController || this.pipActive || this.pipStarting) {
+      return Promise.resolve();
+    }
+    // WMS rejects PiP creation unless the main window is shown, which is never the case once
+    // the app is in background: rely on auto-start / an already running PiP there instead.
+    if (this.inBackground) {
+      return Promise.resolve();
+    }
     this.pipStarting = true;
-    this.pipController.startPiP().then(() => {
+    return this.pipController.startPiP().then(() => {
       this.pipStarting = false;
       this.pipActive = true;
       hilog.info(DOMAIN, TAG, 'PiP thinking capsule started');
       this.syncAppStorage();
     }).catch((err: BusinessError) => {
+      // Never mask a creation failure (1300013): pretending PiP is active would stop all
+      // retries and hide the real state from the status label.
       this.pipStarting = false;
-      if (err.code === 1300013) {
-        this.pipActive = true;
-        this.syncAppStorage();
-        return;
-      }
-      hilog.warn(DOMAIN, TAG, 'startPiP deferred/failed: code=%{public}d msg=%{public}s',
+      this.pipActive = false;
+      hilog.warn(DOMAIN, TAG, 'startPiP failed: code=%{public}d msg=%{public}s',
         err.code ?? -1, err.message ?? '');
+      this.syncAppStorage();
     });
   }
 
@@ -890,7 +902,7 @@ export class ThinkingCapsuleManager {
     }
     if ((this.inBackground || this.automationActive) && this.params.status === 'running') {
       await this.ensurePipController();
-      this.ensurePiPStarted();
+      void this.ensurePiPStarted();
     }
 
     const liveOk = await this.updateLiveViewSurface();
@@ -971,7 +983,9 @@ export class ThinkingCapsuleManager {
       color: isDone ? '#FF10B981' : (isError ? '#FFEF4444' : '#FF38BDF8'),
       backgroundColor: '#33FFFFFF',
       indicatorType: liveViewManager.IndicatorType.INDICATOR_TYPE_UNDISPLAYED,
-      lineType: liveViewManager.LineType.LINE_TYPE_NORMAL_SOLID_LINE
+      lineType: liveViewManager.LineType.LINE_TYPE_NORMAL_SOLID_LINE,
+      // The service validates nodeIcons as an array even when no node icon is wanted.
+      nodeIcons: []
     };
     const view: liveViewManager.LiveView = {
       id: LIVE_VIEW_ID,
@@ -1160,7 +1174,7 @@ export class ThinkingCapsuleManager {
     this.clearSafetyIdleTimer();
     this.safetyIdleTimer = setTimeout(() => {
       this.safetyIdleTimer = -1;
-      if (this.turnActive && this.activeToolDepth === 0) {
+      if (this.turnActive && this.activeToolDepth === 0 && !this.thinkingInFlight) {
         this.onTurnComplete('');
       }
     }, SAFETY_IDLE_TIMEOUT_MS);
@@ -1188,107 +1202,11 @@ export class ThinkingCapsuleManager {
     }
   }
 
-  private isExternalAutomationTool(toolName: string, argsJson: string): boolean {
-    if (toolName === 'ui') {
-      try {
-        const parsed = JSON.parse(argsJson || '{}') as Record<string, Object>;
-        const action = typeof parsed['action'] === 'string' ? (parsed['action'] as string).trim() : '';
-        if (
-          action === 'hide_overlay' ||
-          action === 'show_overlay' ||
-          action === 'minimize_overlay' ||
-          action === 'show_browser_overlay' ||
-          action === 'list_apps'
-        ) {
-          return false;
-        }
-      } catch (_err) {
-        // treat malformed ui tool args conservatively as external automation
-      }
-      return true;
-    }
-    if (toolName === 'bash') {
-      try {
-        const parsed = JSON.parse(argsJson || '{}') as Record<string, Object>;
-        const cmd = typeof parsed['command'] === 'string' ? (parsed['command'] as string) : '';
-        const ownBundle = this.context ? this.context.applicationInfo.name : 'com.shuwei.shellbridge';
-        if (cmd.includes('uitest uiInput') || cmd.includes('uinput')) {
-          return true;
-        }
-        if (cmd.includes('aa start') && !cmd.includes(ownBundle)) {
-          return true;
-        }
-      } catch (_err) {
-        return false;
-      }
-    }
-    return false;
-  }
-
-  private scheduleReturnToSwai(delayMs: number = 450): void {
-    this.clearReturnToSwaiTimer();
-    this.returnToSwaiTimer = setTimeout(() => {
-      this.returnToSwaiTimer = -1;
-      if (!this.inBackground) {
-        return;
-      }
-      void this.bringSwaiToForeground();
-    }, delayMs);
-  }
-
-  private clearReturnToSwaiTimer(): void {
-    if (this.returnToSwaiTimer !== -1) {
-      clearTimeout(this.returnToSwaiTimer);
-      this.returnToSwaiTimer = -1;
-    }
-  }
-
-  private async bringSwaiToForeground(): Promise<void> {
-    if (!this.inBackground) {
-      return;
-    }
-    const bundleName = this.context ? this.context.applicationInfo.name : 'com.shuwei.shellbridge';
-    hilog.info(DOMAIN, TAG, 'Returning to Swai foreground (%{public}s) after external app task', bundleName);
-    try {
-      const res = await BridgeController.getInstance().exec(
-        `aa start -a EntryAbility -b ${bundleName}`,
-        '',
-        5
-      );
-      if (res.ok) {
-        return;
-      }
-      hilog.warn(DOMAIN, TAG, 'aa start return to Swai failed: %{public}s', res.error || res.output);
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'BridgeController return to Swai threw: %{public}s', String(err));
-    }
-
-    // Fallback: attempt direct startAbility if bridge is unavailable
-    if (this.context) {
-      try {
-        const want: Want = {
-          bundleName: bundleName,
-          abilityName: 'EntryAbility'
-        };
-        await this.context.startAbility(want);
-        return;
-      } catch (err) {
-        hilog.warn(DOMAIN, TAG, 'Fallback startAbility return to Swai failed: %{public}s', String(err));
-      }
-    }
-
-    // If returning to foreground failed, fall back to normal auto-dismiss countdown
-    if (this.inBackground && this.enabled && (this.pipActive || this.liveViewActive || this.notificationActive)) {
-      this.startAutoDismissCountdown(this.params.status === 'done' ? DONE_AUTO_DISMISS_SEC : ERROR_AUTO_DISMISS_SEC);
-    }
-  }
-
   private clearAllTimers(): void {
     this.stopTicker();
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
-    this.clearReturnToSwaiTimer();
   }
 
   private resolveAppLabel(bundleOrApp: string): string {

@@ -57,7 +57,6 @@ import {
 } from '../agent';
 import { BrowserManager } from '../browser/BrowserManager';
 import { BrowserView } from '../browser/BrowserView';
-import { FloatWindowManager } from '../window/FloatWindowManager';
 import { ThinkingCapsuleManager } from '../window/ThinkingCapsuleManager';
 import { BrowserPipState, PipMode, PipGlowStatus } from '../browser/BrowserPipState';
 import { BrowserHomeView } from '../browser/BrowserHomeView';
@@ -85,14 +84,23 @@ interface StaticMimeMeta {
 
 class SwaiWebBridge {
   private onUiMountedCallback?: () => void;
+  private onOpenSettingsCallback?: () => void;
 
-  constructor(onUiMountedCallback?: () => void) {
+  constructor(onUiMountedCallback?: () => void, onOpenSettingsCallback?: () => void) {
     this.onUiMountedCallback = onUiMountedCallback;
+    this.onOpenSettingsCallback = onOpenSettingsCallback;
   }
 
   notifyUiMounted(): void {
     if (this.onUiMountedCallback) {
       this.onUiMountedCallback();
+    }
+  }
+
+  openSettings(): void {
+    hilog.info(0x3F00, 'Index', 'SwaiWebBridge openSettings');
+    if (this.onOpenSettingsCallback) {
+      this.onOpenSettingsCallback();
     }
   }
 
@@ -133,6 +141,8 @@ class SwaiWebBridge {
 struct Index {
   private swaiWebBridge: SwaiWebBridge = new SwaiWebBridge(() => {
     this.markDshUiReady('js_mount');
+  }, () => {
+    this.isDrawerOpen = true;
   });
   // Shell Console States
   @State private host: string = '127.0.0.1';
@@ -166,6 +176,7 @@ struct Index {
   @State private terminalFullscreen: boolean = false;
   @State private activeMainTab: 'console' | 'dsh' | 'browser' = 'dsh';
   @State private isDrawerOpen: boolean = false;
+  private returnToSettingsOnSubpageBack: boolean = false;
 
   // Tab State
   @State private currentTabIndex: number = 0;
@@ -183,6 +194,10 @@ struct Index {
   private dshWebAttached: boolean = false;
   private pendingDshUrl: string = '';
   private lastLoadedDshUrl: string = '';
+  private dshRenderNeedsRecover: boolean = false;
+  private dshHealthProbeInFlight: boolean = false;
+  private dshRecoverAttempts: number = 0;
+  private lastDshRecoverMs: number = 0;
   private deferredInitStarted: boolean = false;
   private deferredInitTimer: number = -1;
   private removeDshStateListener?: () => void = undefined;
@@ -232,8 +247,6 @@ struct Index {
   @State private agentAutoRunTools: boolean = true;
   @State private agentEnableThinking: boolean = true;
   @State private dshEnginePort: number = 0;
-  @State private autoFloatEnabled: boolean = true;
-  @StorageProp('floatWindowActive') floatWindowActive: boolean = false;
   // Remote SSH Server Config States (Item 6)
   @State private remoteEnabled: boolean = false;
   @State private remoteHost: string = '';
@@ -362,9 +375,9 @@ struct Index {
       url === localHost || url.startsWith(`${localHost}/`) || url.startsWith(`${localHost}?`);
   }
 
-  private recoverDshWebviewIfHijacked(reason: string): void {
+  private recoverDshWebviewIfHijacked(reason: string): boolean {
     if (!this.dshWebAttached || !this.dshUrl || this.dshUrl.length === 0 || this.dshEnginePort <= 0) {
-      return;
+      return false;
     }
     try {
       const currentUrl = this.dshWebviewController.getUrl() || '';
@@ -372,9 +385,170 @@ struct Index {
         hilog.warn(0x3F00, 'Index', '[DshGuard] Detected hijacked DSH WebView (reason=%{public}s, url=%{public}s), restoring %{public}s',
           reason, currentUrl, this.dshUrl);
         this.loadDshUrl(this.dshUrl);
+        return true;
       }
     } catch (e) {
       hilog.warn(0x3F00, 'Index', '[DshGuard] getUrl failed during %{public}s check: %{public}s', reason, JSON.stringify(e));
+    }
+    return false;
+  }
+
+  private handleDshRenderExited(exitReason: number): void {
+    const inBg = AppStorage.get<boolean>('appInBackground') === true;
+    hilog.warn(0x3F00, 'Index', '[DshHealth] ArkWeb render process exited (reason=%{public}d, inBackground=%{public}s, activeTab=%{public}s)',
+      exitReason, inBg ? 'true' : 'false', this.activeMainTab);
+    this.dshRenderNeedsRecover = true;
+    this.isDshReady = false;
+    this.lastLoadedDshUrl = '';
+    this.dshLoadingStatusText = '正在恢复界面...';
+    this.dshLoadingDetailText = '后台渲染进程已被系统回收，正在自动重新加载';
+    if (!inBg && this.activeMainTab === 'dsh') {
+      this.recoverDshWebview(`render_exited_${exitReason}`);
+    }
+  }
+
+  private recoverDshWebview(reason: string): void {
+    const now = Date.now();
+    if (now - this.lastDshRecoverMs > 30000) {
+      this.dshRecoverAttempts = 0;
+    }
+    if (this.dshRecoverAttempts >= 3) {
+      hilog.error(0x3F00, 'Index', '[DshHealth] Aborting auto-recover after %{public}d attempts (reason=%{public}s)',
+        this.dshRecoverAttempts, reason);
+      this.dshRenderNeedsRecover = false;
+      this.isDshReady = false;
+      this.dshLoadingStatusText = '界面渲染异常';
+      this.dshLoadingDetailText = '渲染进程多次恢复失败，请点击右上角「重试」';
+      return;
+    }
+
+    this.dshRecoverAttempts++;
+    this.lastDshRecoverMs = now;
+    this.dshRenderNeedsRecover = false;
+    this.isDshReady = false;
+    this.lastLoadedDshUrl = '';
+    this.dshLoadingStatusText = '正在恢复界面...';
+    this.dshLoadingDetailText = '正在重新连接 DeepSeek Harness 服务';
+
+    const freshUrl = DshAgentManager.getInstance().getAuthenticatedUrl();
+    const targetUrl = freshUrl && freshUrl.length > 0 ? freshUrl : this.dshUrl;
+    hilog.info(0x3F00, 'Index', '[DshHealth] Recovering DSH WebView (reason=%{public}s, attempt=%{public}d, url=%{public}s)',
+      reason, this.dshRecoverAttempts, targetUrl);
+    if (targetUrl && targetUrl.length > 0 && !targetUrl.includes('about:blank')) {
+      this.dshUrl = targetUrl;
+      this.loadDshUrl(targetUrl);
+    } else {
+      this.startDshAutoLoader();
+    }
+  }
+
+  private restartDshEngineIfNeeded(reason: string): void {
+    const ctx = this.context;
+    if (!ctx) {
+      return;
+    }
+    hilog.warn(0x3F00, 'Index', '[DshHealth] DSH engine not running on %{public}s, restarting engine...', reason);
+    this.dshRenderNeedsRecover = false;
+    this.isDshReady = false;
+    this.lastLoadedDshUrl = '';
+    this.dshUrl = '';
+    this.dshLoadingStatusText = '正在唤醒 DSH 引擎...';
+    this.dshLoadingDetailText = '后台服务已退出，正在自动重启并恢复界面';
+    const filesDir = ctx.filesDir;
+    AgentWorkspace.getInstance().ensureDshRuntime().then((runtimeDir: string) => {
+      if (runtimeDir && runtimeDir.length > 0) {
+        DshAgentManager.getInstance().startEngine(runtimeDir, filesDir + '/workspace');
+        this.startDshAutoLoader();
+      }
+    }).catch((err: Object) => {
+      hilog.error(0x3F00, 'Index', '[DshHealth] Failed to restart DSH engine: %{public}s', `${err}`);
+    });
+  }
+
+  private async probeDshWebviewDom(): Promise<string> {
+    const probeScript = `(function(){try{if(document.readyState==='loading')return 'loading';var r=document.getElementById('root')||document.getElementById('app')||document.body;if(!r)return 'empty';var c=r.childElementCount||0;var t=(document.body&&document.body.innerText)?document.body.innerText.trim().length:0;var rect=r.getBoundingClientRect?r.getBoundingClientRect():null;if(c===0&&t===0)return 'empty';if(rect&&rect.height===0&&t===0)return 'empty';return 'ok';}catch(e){return 'err';}})()`;
+    let timeoutId: number = -1;
+    const timeoutPromise = new Promise<string>((resolve) => {
+      timeoutId = setTimeout(() => {
+        timeoutId = -1;
+        resolve('timeout');
+      }, 2000);
+    });
+    const evalPromise = new Promise<string>((resolve) => {
+      try {
+        this.dshWebviewController.runJavaScript(probeScript).then((res: string) => {
+          const cleaned = (res || '').replace(/"/g, '').trim();
+          resolve(cleaned.length > 0 ? cleaned : 'empty');
+        }).catch((_e: Error) => {
+          resolve('js_error');
+        });
+      } catch (_e) {
+        resolve('js_throw');
+      }
+    });
+    const result = await Promise.race([evalPromise, timeoutPromise]);
+    if (timeoutId !== -1) {
+      clearTimeout(timeoutId);
+    }
+    return result;
+  }
+
+  private async ensureDshWebviewHealthy(reason: string): Promise<void> {
+    if (this.activeMainTab !== 'dsh' || !this.dshWebAttached) {
+      return;
+    }
+
+    // 1. Check whether the embedded DSH Node engine is still alive
+    try {
+      const snap = DshAgentManager.getInstance().getSnapshot();
+      if (snap.phase === 'error' || snap.phase === 'exited') {
+        this.restartDshEngineIfNeeded(`${reason}_engine_${snap.phase}`);
+        return;
+      }
+      if (snap.phase === 'running' && snap.port > 0) {
+        this.dshEnginePort = snap.port;
+        const freshUrl = DshAgentManager.getInstance().getAuthenticatedUrl();
+        if (freshUrl && freshUrl.length > 0 && this.dshUrl.length > 0 && freshUrl !== this.dshUrl) {
+          hilog.info(0x3F00, 'Index', '[DshHealth] Engine URL changed (%{public}s -> %{public}s), reloading', this.dshUrl, freshUrl);
+          this.recoverDshWebview(`${reason}_url_changed`);
+          return;
+        }
+      }
+    } catch (_snapErr) {
+      // ignore snapshot errors
+    }
+
+    // 2. If render process exited while in background, recover immediately
+    if (this.dshRenderNeedsRecover) {
+      this.recoverDshWebview(`${reason}_render_exited`);
+      return;
+    }
+
+    if (!this.dshUrl || this.dshUrl.length === 0 || this.dshEnginePort <= 0) {
+      return;
+    }
+
+    // 3. Check if WebView URL was hijacked or navigated away
+    if (this.recoverDshWebviewIfHijacked(reason)) {
+      return;
+    }
+
+    // 4. Only run active JS/DOM health probe once initial load has completed
+    if (!this.isDshReady || this.dshHealthProbeInFlight) {
+      return;
+    }
+    this.dshHealthProbeInFlight = true;
+    try {
+      const probeResult = await this.probeDshWebviewDom();
+      if (probeResult === 'ok' || probeResult === 'loading') {
+        this.dshRecoverAttempts = 0;
+        return;
+      }
+      hilog.warn(0x3F00, 'Index', '[DshHealth] DSH WebView appears blank/unresponsive on %{public}s (probe=%{public}s), recovering...',
+        reason, probeResult);
+      this.recoverDshWebview(`${reason}_probe_${probeResult}`);
+    } finally {
+      this.dshHealthProbeInFlight = false;
     }
   }
 
@@ -397,6 +571,8 @@ struct Index {
     if (!this.dshUrl || this.dshUrl.length === 0 || this.dshUrl.includes('about:blank')) {
       return;
     }
+    this.dshRenderNeedsRecover = false;
+    this.dshRecoverAttempts = 0;
     if (!this.isDshReady) {
       this.isDshReady = true;
       hilog.info(0x3F00, 'Index', '[Startup] DSH main UI ready in %{public}d ms (via %{public}s)',
@@ -419,6 +595,136 @@ struct Index {
         }
       }
       this.runDeferredInit();
+    }
+    this.injectDshHeaderSettingsButton();
+  }
+
+  private injectDshHeaderSettingsButton(): void {
+    if (!this.dshWebAttached) {
+      return;
+    }
+    const script = `
+      (function() {
+        if (window.__swaiHeaderSettingsMounted) {
+          if (typeof window.__swaiEnsureSettingsBtn === 'function') {
+            window.__swaiEnsureSettingsBtn();
+          }
+          return;
+        }
+        window.__swaiHeaderSettingsMounted = true;
+
+        var BTN_ATTR = 'data-swai-settings-btn';
+        var GEAR_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+
+        function createSettingsBtn(refBtn) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute(BTN_ATTR, '1');
+          btn.setAttribute('aria-label', 'Swai 设置');
+          btn.title = 'Swai 设置';
+          if (refBtn && refBtn.className) {
+            btn.className = refBtn.className;
+          } else {
+            btn.style.width = '32px';
+            btn.style.height = '32px';
+            btn.style.border = 'none';
+            btn.style.background = 'transparent';
+            btn.style.borderRadius = '8px';
+            btn.style.color = 'var(--dsw-alias-label-secondary, currentColor)';
+            btn.style.cursor = 'pointer';
+          }
+          btn.style.display = 'inline-flex';
+          btn.style.alignItems = 'center';
+          btn.style.justifyContent = 'center';
+          btn.style.flexShrink = '0';
+          btn.style.position = 'relative';
+          btn.innerHTML = GEAR_SVG;
+          btn.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (window.swaiBridge && typeof window.swaiBridge.openSettings === 'function') {
+              window.swaiBridge.openSettings();
+            }
+          });
+          return btn;
+        }
+
+        function ensureSettingsBtn() {
+          var corners = document.querySelectorAll('[data-conversation-header-corner]');
+          var corner = null;
+          for (var i = 0; i < corners.length; i++) {
+            var c = corners[i];
+            if (!c.closest('[inert]')) {
+              corner = c;
+              break;
+            }
+          }
+          if (!corner && corners.length > 0) {
+            corner = corners[0];
+          }
+          if (!corner) {
+            return;
+          }
+
+          // Remove any stale duplicates outside this corner
+          var allExisting = document.querySelectorAll('[' + BTN_ATTR + '="1"]');
+          var existing = null;
+          for (var j = 0; j < allExisting.length; j++) {
+            if (!existing && allExisting[j].parentElement === corner) {
+              existing = allExisting[j];
+            } else if (allExisting[j] !== existing && allExisting[j].parentElement) {
+              allExisting[j].parentElement.removeChild(allExisting[j]);
+            }
+          }
+
+          // Find sibling native icon button inside the corner (or left header) to inherit exact DSH button classes
+          var refBtn = corner.querySelector('button:not([' + BTN_ATTR + '="1"])');
+          if (!refBtn && corner.parentElement) {
+            refBtn = corner.parentElement.querySelector('button:not([' + BTN_ATTR + '="1"])');
+          }
+
+          if (!existing) {
+            existing = createSettingsBtn(refBtn);
+          } else if (refBtn && refBtn.className && existing.className !== refBtn.className) {
+            existing.className = refBtn.className;
+          }
+
+          existing.style.marginLeft = '0px';
+          existing.style.marginRight = refBtn && refBtn.parentElement === corner ? '4px' : '0px';
+
+          // Always keep Swai Settings button as the first child of [data-conversation-header-corner],
+          // immediately to the left of the right-panel toggle button
+          if (existing.parentElement !== corner || corner.firstElementChild !== existing) {
+            corner.insertBefore(existing, corner.firstChild);
+          }
+        }
+
+        window.__swaiEnsureSettingsBtn = ensureSettingsBtn;
+        var rafScheduled = false;
+        function scheduleEnsure() {
+          if (rafScheduled) return;
+          rafScheduled = true;
+          requestAnimationFrame(function() {
+            rafScheduled = false;
+            try { ensureSettingsBtn(); } catch (_e) {}
+          });
+        }
+
+        ensureSettingsBtn();
+        setTimeout(ensureSettingsBtn, 300);
+        setTimeout(ensureSettingsBtn, 1000);
+
+        if (typeof MutationObserver !== 'undefined' && document.body) {
+          var obs = new MutationObserver(scheduleEnsure);
+          obs.observe(document.body, { childList: true, subtree: true });
+        }
+        window.addEventListener('resize', scheduleEnsure);
+      })();
+    `;
+    try {
+      this.dshWebviewController.runJavaScript(script);
+    } catch (_e) {
+      // ignore
     }
   }
 
@@ -522,6 +828,9 @@ struct Index {
       AgentWorkspace.getInstance().requestStoragePermissionsOnce(this.context);
     }
     this.triggerForegroundRecheckIfNeeded();
+    if (this.dshRenderNeedsRecover) {
+      this.ensureDshWebviewHealthy('page_show');
+    }
   }
 
   onBackPress(): boolean {
@@ -537,12 +846,16 @@ struct Index {
       this.isDrawerOpen = false;
       return true;
     }
+    if (this.activeMainTab !== 'dsh') {
+      this.exitSubpageToParent();
+      return true;
+    }
     return false;
   }
 
   onAppForegroundTick(): void {
     this.triggerForegroundRecheckIfNeeded();
-    this.recoverDshWebviewIfHijacked('foreground');
+    this.ensureDshWebviewHealthy('foreground');
   }
 
   aboutToDisappear(): void {
@@ -610,6 +923,8 @@ struct Index {
 
   private reloadDsh(): void {
     this.isDshReady = false;
+    this.dshRenderNeedsRecover = false;
+    this.dshRecoverAttempts = 0;
     this.lastLoadedDshUrl = '';
     this.dshUrl = '';
     this.dshLoadingStatusText = '正在重新加载...';
@@ -640,12 +955,6 @@ struct Index {
   }
 
   private async toggleFloatingWindow(): Promise<void> {
-    if (this.floatWindowActive) {
-      await FloatWindowManager.getInstance().hideFloatWindow();
-      promptAction.showToast({ message: '已关闭悬浮监控窗', duration: 1500 });
-      return;
-    }
-
     if (this.isSplitScreenMode || this.isFloatingMode) {
       if (this.mainWindow) {
         try {
@@ -689,7 +998,6 @@ struct Index {
     this.agentModelName = config.modelName;
     this.agentAutoRunTools = config.autoRunTools;
     this.agentEnableThinking = config.enableThinking ?? true;
-    this.autoFloatEnabled = AppStorage.get<boolean>('autoFloatEnabled') ?? false;
     const remoteCfg = store.getRemoteConfig();
     this.remoteEnabled = remoteCfg.enabled;
     this.remoteHost = remoteCfg.host;
@@ -2334,10 +2642,27 @@ struct Index {
     } else {
       Scroll(this.pageScroller) {
         Column({ space: 14 }) {
-          Text('Swai 系统控制台')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .width('100%')
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Circle, stateEffect: true }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(20)
+                .fontColor([$r('sys.color.icon_primary')])
+            }
+            .width(36)
+            .height(36)
+            .backgroundColor(Color.Transparent)
+            .clickEffect({ level: ClickEffectLevel.LIGHT })
+            .onClick(() => {
+              this.exitSubpageToParent();
+            })
+
+            Text('Swai 系统控制台')
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
 
           Row() {
             Text(this.connected
@@ -2631,7 +2956,7 @@ struct Index {
 
           Blank()
 
-          Button(this.isSplitScreenMode ? '🔲 恢复全屏' : (this.isFloatingMode ? '🔲 恢复全屏' : (this.floatWindowActive ? '🪟 悬浮中' : '📱 上下分屏')))
+          Button(this.isSplitScreenMode ? '🔲 恢复全屏' : (this.isFloatingMode ? '🔲 恢复全屏' : '📱 上下分屏'))
             .fontSize(11)
             .height(28)
             .padding({ left: 8, right: 8 })
@@ -2900,30 +3225,11 @@ struct Index {
           }
           .width('100%')
 
+          Divider().color('#e2e8f0').margin({ top: 4, bottom: 2 })
+
           Row() {
             Column({ space: 2 }) {
-              Text('任务执行中切后台自动小窗')
-                .fontSize(12)
-                .fontColor('#334155')
-              Text(this.autoFloatEnabled ? '当前开启：仅在 Agent 正在执行任务时切出应用才尝试保持小窗' : '当前关闭：完全由手动控制，切出应用时不自动切换小窗（推荐）')
-                .fontSize(10)
-                .fontColor(this.autoFloatEnabled ? '#0284c7' : '#94a3b8')
-            }
-            .alignItems(HorizontalAlign.Start)
-              Blank()
-              Toggle({ type: ToggleType.Switch, isOn: this.autoFloatEnabled })
-                .onChange((isOn: boolean) => {
-                  this.autoFloatEnabled = isOn;
-                  AppStorage.setOrCreate('autoFloatEnabled', isOn);
-                })
-            }
-            .width('100%')
-
-            Divider().color('#e2e8f0').margin({ top: 4, bottom: 2 })
-
-            Row() {
-              Column({ space: 2 }) {
-                Text('DeepSeek Harness (DSH) 原生引擎')
+              Text('DeepSeek Harness (DSH) 原生引擎')
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
                   .fontColor('#334155')
@@ -4152,9 +4458,32 @@ struct Index {
     }
   }
 
+  private switchMainTab(page: 'console' | 'dsh' | 'browser'): void {
+    if (page === 'console' || page === 'browser') {
+      this.runDeferredInit();
+    }
+    this.activeMainTab = page;
+    if (page === 'dsh') {
+      if (!this.isDshReady && !this.dshRenderNeedsRecover) {
+        this.startDshAutoLoader();
+      } else {
+        this.ensureDshWebviewHealthy('select_dsh');
+      }
+    }
+  }
+
+  private exitSubpageToParent(): void {
+    const returnToSettings = this.returnToSettingsOnSubpageBack;
+    this.returnToSettingsOnSubpageBack = false;
+    this.switchMainTab('dsh');
+    if (returnToSettings) {
+      this.isDrawerOpen = true;
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 1. Main Viewport Switcher
+      // 1. Main Viewport Switcher (full-height, zero extra native top chrome)
       if (this.activeMainTab === 'console') {
         Column() {
           this.buildConsoleTab();
@@ -4180,7 +4509,7 @@ struct Index {
             .javaScriptProxy({
               object: this.swaiWebBridge,
               name: 'swaiBridge',
-              methodList: ['openUrl', 'copyToClipboard', 'notifyUiMounted'],
+              methodList: ['openUrl', 'copyToClipboard', 'notifyUiMounted', 'openSettings'],
               controller: this.dshWebviewController
             })
             .onInterceptRequest((event?: OnInterceptRequestEvent): WebResourceResponse => {
@@ -4305,15 +4634,31 @@ struct Index {
               }
               this.markDshUiReady('page_end');
             })
+            .onRenderExited((event: OnRenderExitedEvent) => {
+              this.handleDshRenderExited(event ? event.renderExitReason : -1);
+            })
+            .onRenderProcessNotResponding((data: RenderProcessNotRespondingData) => {
+              const inBg = AppStorage.get<boolean>('appInBackground') === true;
+              hilog.warn(0x3F00, 'Index', '[DshHealth] ArkWeb render process not responding (reason=%{public}d, inBackground=%{public}s)',
+                data ? data.reason : -1, inBg ? 'true' : 'false');
+              if (!inBg && this.activeMainTab === 'dsh') {
+                this.recoverDshWebview('render_not_responding');
+              } else {
+                this.dshRenderNeedsRecover = true;
+              }
+            })
             .onErrorReceive((event) => {
               let errCode = 0;
+              let isMainFrame = false;
               try {
                 errCode = event?.error?.getErrorCode() ?? 0;
+                isMainFrame = event?.request?.isMainFrame() ?? false;
               } catch (_e) {}
-              if (errCode === -3 || this.isDshReady) {
+              if (errCode === -3 || (this.isDshReady && !isMainFrame)) {
                 return;
               }
-              hilog.warn(0x3F00, 'Index', 'DSH webview error (%{public}d), scheduling auto retry...', errCode);
+              hilog.warn(0x3F00, 'Index', 'DSH webview error (code=%{public}d, mainFrame=%{public}s), scheduling auto retry...',
+                errCode, isMainFrame ? 'true' : 'false');
               this.isDshReady = false;
               this.lastLoadedDshUrl = '';
               setTimeout(() => {
@@ -4337,7 +4682,7 @@ struct Index {
                 .layoutWeight(1)
 
                 Row({ space: 8 }) {
-                  Button('Shell', { type: ButtonType.Normal })
+                  Button('设置', { type: ButtonType.Normal })
                     .fontSize(12)
                     .height(28)
                     .padding({ left: 10, right: 10 })
@@ -4346,7 +4691,7 @@ struct Index {
                     .fontColor('#0284c7')
                     .onClick(() => {
                       this.runDeferredInit();
-                      this.activeMainTab = 'console';
+                      this.isDrawerOpen = true;
                     })
 
                   Button('重试', { type: ButtonType.Normal })
@@ -4455,10 +4800,11 @@ struct Index {
         .width('100%')
         .height('100%')
       } else {
-        // Dedicated Browser Home View (Matching User Screenshot 2)
+        // Dedicated Browser Home View (returns to Settings if opened from Settings)
         BrowserHomeView({
+          showHeader: true,
           onBack: () => {
-            this.activeMainTab = 'dsh';
+            this.exitSubpageToParent();
           },
           onLaunchUrl: async (url: string) => {
             BrowserPipState.getInstance().showExpanded();
@@ -4474,54 +4820,10 @@ struct Index {
         .height('100%')
       }
 
-      // 2. Subtle Frosted Edge Pull-Tab to open SideDrawer (HarmonyOS native material)
-      if (!this.isDrawerOpen) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          Row() {
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(14)
-              .fontColor([$r('sys.color.icon_secondary')])
-          }
-          .width(22)
-          .height(48)
-          .backgroundColor($r('sys.color.comp_background_list_card'))
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-          .borderRadius({ topRight: 14, bottomRight: 14, topLeft: 0, bottomLeft: 0 })
-          .shadow({ radius: 10, color: 'rgba(0, 0, 0, 0.10)', offsetX: 2, offsetY: 0 })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-
-          if (!this.connected && this.debugPhase !== 'checking') {
-            Circle({ width: 6, height: 6 })
-              .fill(this.debugPhase === 'auth_rejected' ? $r('sys.color.warning') : $r('sys.color.alert'))
-              .margin({ top: 5, right: 4 })
-          } else if (this.appUpdateShowBadge) {
-            Circle({ width: 6, height: 6 })
-              .fill($r('sys.color.icon_emphasize'))
-              .margin({ top: 5, right: 4 })
-          }
-        }
-        .width(22)
-        .height(48)
-        .position({ x: 0, y: '48%' })
-        .clickEffect({ level: ClickEffectLevel.LIGHT })
-        .onClick(() => {
-          this.isDrawerOpen = true;
-        })
-        .gesture(
-          PanGesture({ direction: PanDirection.Right, distance: 10 })
-            .onActionEnd((event: GestureEvent) => {
-              if (event && event.offsetX > 15) {
-                this.isDrawerOpen = true;
-              }
-            })
-        )
-      }
-
-      // 3. Autonomous Draggable Floating Pip / DSH Right Browser Drawer
+      // 2. Autonomous Draggable Floating Pip / DSH Right Browser Drawer
       BrowserFloatingPip()
 
-      // 4. Sliding Side Navigation Drawer (Mika SideDrawer Style)
+      // 3. Native HarmonyOS Bottom Control Center Sheet
       SideDrawer({
         isOpen: this.isDrawerOpen,
         shellConnected: this.connected,
@@ -4533,19 +4835,14 @@ struct Index {
           this.isDrawerOpen = false;
         },
         onSelectPage: (page: string) => {
-          this.isDrawerOpen = false;
-          if (page === 'console' || page === 'dsh' || page === 'browser') {
-            if (page === 'console' || page === 'browser') {
-              this.runDeferredInit();
-            }
-            this.activeMainTab = page as ('console' | 'dsh' | 'browser');
-            if (page === 'dsh') {
-              if (!this.isDshReady) {
-                this.startDshAutoLoader();
-              } else {
-                this.recoverDshWebviewIfHijacked('select_dsh');
-              }
-            }
+          if (page === 'console' || page === 'browser') {
+            this.returnToSettingsOnSubpageBack = true;
+            this.isDrawerOpen = false;
+            this.switchMainTab(page as ('console' | 'browser'));
+          } else if (page === 'dsh') {
+            this.returnToSettingsOnSubpageBack = false;
+            this.isDrawerOpen = false;
+            this.switchMainTab('dsh');
           } else if (page === 'settings') {
             this.showSettings = true;
           } else if (page === 'memory') {
@@ -4566,12 +4863,10 @@ struct Index {
           }
         },
         onOpenDebugGuide: () => {
-          this.isDrawerOpen = false;
           this.runDeferredInit();
           this.isDebugGuideOpen = true;
         },
         onOpenAbout: () => {
-          this.isDrawerOpen = false;
           this.isAboutOpen = true;
         }
       })

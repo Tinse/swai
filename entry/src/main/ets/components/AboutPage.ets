@@ -802,9 +802,8 @@ export struct AboutPage {
             .fontColor($r('sys.color.font_primary'))
         }
         .width('100%')
-        .height(52)
+        .height(48)
         .padding({ left: 10, right: 10 })
-        .margin({ top: 40 })
 
         if (this.showChangelog) {
           this.ChangelogSubView()

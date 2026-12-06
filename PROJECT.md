@@ -5,7 +5,7 @@
 - **Router (Main Agent)**: Exclusively front-desk conversation, intent clarification, task decomposition, `dispatch_worker`, and `ask_attention`. Completely stripped of low-level tools (`bash`, `edit`, `write`, `read`, `ui`, etc.).
 - **Workers**: Autonomous execution specialists (`ui_worker`, `diag_worker`, `code_worker`, `web_worker`, `general_worker`) running in isolated sessions with role-specific toolsets, dedicated `LlmClient`, and isolated context. Prohibited from calling `dispatch_worker`.
 - **Ticket Engine & State Machine (`TicketStore` / `TicketEngine`)**: Deterministic task contract with states `Pending` -> `Running` -> `WaitingHuman` -> `Completed` | `Failed`. Persisted via `@ohos.data.preferences` and `@ohos.file.fs`. Interrupted tasks recover on app restart.
-- **Asynchronous Event-Driven Execution & Wait-On UI**: `dispatch_worker` immediately creates Ticket and returns confirmation to Router. Router turn ends, leaving the user chat unblocked for continuous interaction and interjections. Live worker progress streams to the "当前在等谁 (Wait-On)" task board in `Index.ets` and `FloatPanel.ets`.
+- **Asynchronous Event-Driven Execution & Wait-On UI**: `dispatch_worker` immediately creates Ticket and returns confirmation to Router. Router turn ends, leaving the user chat unblocked for continuous interaction and interjections. Live worker progress streams to the "当前在等谁 (Wait-On)" task board in `Index.ets` (the former `FloatPanel.ets` overlay has been removed, see F13).
 - **Inline-Spill Context Compaction**: Tool outputs exceeding 1500 chars are automatically spilled to `workspace/spill/` sandbox files; concise preview and file path are provided inline; workers pull details on demand via `read` / `run_code`.
 - **Anti-Loop Hard Shield**: Maximum 3 consecutive autonomous wakeups between Worker and Router without human input; hitting limit triggers `WaitingHuman` hard pause. Counter resets immediately when a human sends any message. Worker `@` reports only transfer conclusions/artifacts, never execution authority.
 
@@ -24,7 +24,7 @@
 | F10 | Live Worker Progress Streaming | Background workers stream step updates to `TicketStore` and emit reactive events to UI. | M2 | R3 |
 | F11 | Wait-On Task Board (Pinned UI) | Pinned status board above chat scroll in `Index.ets` displaying all active (`Running`/`WaitingHuman`) tickets with live action text and progress. | M2 | R3 |
 | F12 | One-Click Interactive Controls | Quick-tap decision buttons, custom input, task abort (`中断`), and dismiss buttons on Wait-On board. | M2 | R3 |
-| F13 | Float Window Synchronization | Sync active tickets and status in `FloatPanel.ets` via `AppStorage`. | M2 | R3 |
+| F13 | Float Window Synchronization | **Removed (2026-12-05)**: the `TYPE_FLOAT` overlay (`FloatWindowManager.ets` / `FloatPanel.ets`) needed `SYSTEM_FLOAT_WINDOW`, which is only granted to AppGallery-listed apps. The Thinking Capsule (`ThinkingCapsuleManager.ets`) is the single background status surface. | — | — |
 | F14 | Router Summary Wakeup Hook | When a worker finishes or enters `WaitingHuman`, wake up Router to post an `@汇报` summary in chat. | M2 | R3, R5 |
 | F15 | Inline-Spill Mechanism | Spill tool outputs > 1500 chars to sandbox files in `workspace/spill/`, returning inline preview + path. Workers pull via `read`/`run_code`. | M3 | R4 |
 | F16 | Anti-Loop Wakeup Storm Hard Lock | Hard lock after 3 consecutive auto-wakeups without human utterance. Trigger `WaitingHuman` pause. Reset counter to 0 on human speech. | M3 | R5 |
@@ -128,7 +128,7 @@ export class ToolRegistry {
 - `entry/src/main/ets/agent/superagent/DispatchWorkerTool.ets`: Non-blocking async ticket dispatch. (Owned by M2)
 - `entry/src/main/ets/agent/superagent/WorkerSession.ets`: Streaming progress and completion hooks. (Owned by M2)
 - `entry/src/main/ets/pages/Index.ets`: "当前在等谁 (Wait-On)" task board, one-click controls, non-blocking input bar. (Owned by M2)
-- `entry/src/main/ets/pages/FloatPanel.ets`: Floating window active tickets sync. (Owned by M2)
+- ~~`entry/src/main/ets/pages/FloatPanel.ets`~~: removed together with the `TYPE_FLOAT` overlay (see F13).
 - `entry/src/main/ets/agent/harness/OutputTruncator.ets`: Inline-Spill logic for large tool outputs to sandbox files. (Owned by M3)
 - `entry/src/main/ets/agent/index.ets`: Public exports barrel. (Owned by M1 - DONE)
 - `entry/src/test/SuperAgent.test.ets`: Unit test suite. (Owned by M1, M3, M4)

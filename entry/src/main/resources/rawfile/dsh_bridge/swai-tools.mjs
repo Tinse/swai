@@ -293,10 +293,7 @@ export function apply(ctx) {
           'back',
           'home',
           'launch_app',
-          'list_apps',
-          'hide_overlay',
-          'show_overlay',
-          'minimize_overlay'
+          'list_apps'
         ],
         description: 'UI action to perform',
         required: true
@@ -916,6 +913,27 @@ export function apply(ctx) {
     const latestReplyByAgent = new Map();
     const latestErrorByAgent = new Map();
     let lastThinkingEmitMs = 0;
+    // LLM requests sent but not yet settled by an assistant-stream 'end' frame. Reasoning
+    // models can stream nothing for tens of seconds after 'agent/request', so the request
+    // itself is the reliable "model is thinking" signal, not the absence of output.
+    let requestsInFlight = 0;
+
+    const emitCapsuleEvent = (event) => {
+      dispatchSwaiTool('swai_capsule_event', { event }, 2000).catch(() => {});
+    };
+
+    const endRequest = () => {
+      requestsInFlight = Math.max(0, requestsInFlight - 1);
+      if (requestsInFlight === 0) {
+        emitCapsuleEvent('thinking_end');
+      }
+    };
+
+    const endAllRequests = () => {
+      if (requestsInFlight === 0) return;
+      requestsInFlight = 0;
+      emitCapsuleEvent('thinking_end');
+    };
 
     const extractReplyText = (chunk) => {
       if (!chunk) return '';
@@ -955,6 +973,7 @@ export function apply(ctx) {
           } else if (status === 'idle') {
             activeAgents.delete(agentId);
             if (activeAgents.size === 0) {
+              endAllRequests();
               const errMsg = latestErrorByAgent.get(agentId) || '';
               latestErrorByAgent.delete(agentId);
               const summary = sanitizeSummary(latestReplyByAgent.get(agentId) || '');
@@ -979,8 +998,30 @@ export function apply(ctx) {
           const rawErr = payload?.error?.message || payload?.error || '任务执行出错';
           const shortErr = String(rawErr).replace(/\s+/g, ' ').trim().slice(0, 48);
           latestErrorByAgent.set(agentId, shortErr);
+          endAllRequests();
           dispatchSwaiTool('swai_capsule_event', { event: 'turn_error', error: shortErr }, 2000).catch(() => {});
         } catch (_) {}
+      }, { global: true });
+
+      // 'agent/request' and 'agent/request-error' are cordis *waterfall* hooks, not
+      // notifications: each listener is called as (value, next) and MUST `return next()`
+      // to hand control to the rest of the chain. A listener that returns undefined
+      // vetoes every later handler and its return value becomes the waterfall result, which
+      // made the loop read `proposedConfig.provider` of undefined on every turn.
+      ctx.on('agent/request-error', (_payload, next) => {
+        try {
+          endAllRequests();
+        } catch (_) {}
+        return typeof next === 'function' ? next() : undefined;
+      }, { global: true });
+
+      ctx.on('agent/request', (payload, next) => {
+        try {
+          requestsInFlight += 1;
+          lastThinkingEmitMs = Date.now();
+          emitCapsuleEvent('thinking');
+        } catch (_) {}
+        return typeof next === 'function' ? next() : payload;
       }, { global: true });
 
       ctx.on('agent/assistant-stream', (payload) => {
@@ -988,13 +1029,12 @@ export function apply(ctx) {
           const agentId = String(payload?.agent?.id || payload?.agentId || 'default');
           const frame = payload?.frame;
           if (!frame) return;
+          if (frame.type === 'end') {
+            endRequest();
+            return;
+          }
           if (frame.type === 'start') {
             latestReplyByAgent.set(agentId, '');
-            const now = Date.now();
-            if (now - lastThinkingEmitMs >= 1500) {
-              lastThinkingEmitMs = now;
-              dispatchSwaiTool('swai_capsule_event', { event: 'thinking' }, 2000).catch(() => {});
-            }
           } else if (frame.type === 'chunk') {
             const delta = extractReplyText(frame.chunk);
             if (delta.length > 0) {
@@ -1003,6 +1043,15 @@ export function apply(ctx) {
                 latestReplyByAgent.set(agentId, (prev + delta).slice(0, 240));
               }
             }
+          } else {
+            return;
+          }
+          // Re-assert "思考中" on stream start/chunk (throttled) so the capsule label
+          // reflects live output; the request/end pair above owns the idle-done timer.
+          const now = Date.now();
+          if (now - lastThinkingEmitMs >= 1500) {
+            lastThinkingEmitMs = now;
+            emitCapsuleEvent('thinking');
           }
         } catch (_) {}
       }, { global: true });

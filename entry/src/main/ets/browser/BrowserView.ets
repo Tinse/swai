@@ -8,6 +8,7 @@
  */
 import webview from '@ohos.web.webview';
 import promptAction from '@ohos.promptAction';
+import hilog from '@ohos.hilog';
 import { common, Want } from '@kit.AbilityKit';
 import { BrowserManager } from './BrowserManager';
 import { BrowserPipState } from './BrowserPipState';
@@ -41,10 +42,15 @@ export struct BrowserView {
   @State private isAddressFocused: boolean = false;
   @State private useDesktopUa: boolean = false;
   @State private popupWindows: PopupWindowEntry[] = [];
+  @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0;
 
   private nextPopupId: number = 1;
   private browserManager: BrowserManager = BrowserManager.getInstance();
   private pipState: BrowserPipState = BrowserPipState.getInstance();
+  private webAttached: boolean = false;
+  private renderNeedsRecover: boolean = false;
+  private recoverAttempts: number = 0;
+  private lastRecoverMs: number = 0;
 
   aboutToAppear(): void {
     this.browserManager.init(9222);
@@ -57,6 +63,51 @@ export struct BrowserView {
     this.pageTitle = this.browserManager.currentTitle || '浏览器';
     this.cdpConnected = this.browserManager.cdpConnected;
     this.checkCdpConnection();
+  }
+
+  private onAppForegroundTick(): void {
+    if (this.renderNeedsRecover && this.webAttached) {
+      this.recoverWebview('foreground');
+    }
+  }
+
+  private handleRenderExited(exitReason: number): void {
+    const inBg = AppStorage.get<boolean>('appInBackground') === true;
+    hilog.warn(0x3F00, 'BrowserView', '[BrowserHealth] ArkWeb render process exited (reason=%{public}d, inBackground=%{public}s)',
+      exitReason, inBg ? 'true' : 'false');
+    this.renderNeedsRecover = true;
+    this.isLoading = false;
+    if (!inBg && this.webAttached) {
+      this.recoverWebview(`render_exited_${exitReason}`);
+    }
+  }
+
+  private recoverWebview(reason: string): void {
+    const now = Date.now();
+    if (now - this.lastRecoverMs > 30000) {
+      this.recoverAttempts = 0;
+    }
+    if (this.recoverAttempts >= 3) {
+      hilog.error(0x3F00, 'BrowserView', '[BrowserHealth] Aborting auto-recover after %{public}d attempts (reason=%{public}s)',
+        this.recoverAttempts, reason);
+      this.renderNeedsRecover = false;
+      return;
+    }
+    this.recoverAttempts++;
+    this.lastRecoverMs = now;
+    this.renderNeedsRecover = false;
+    const target = (this.currentLoadedUrl || this.browserManager.currentUrl || '').trim();
+    hilog.info(0x3F00, 'BrowserView', '[BrowserHealth] Recovering BrowserView (reason=%{public}s, attempt=%{public}d, url=%{public}s)',
+      reason, this.recoverAttempts, target);
+    try {
+      if (target && target !== 'about:blank') {
+        this.browserManager.controller.loadUrl(target);
+      } else {
+        this.browserManager.controller.refresh();
+      }
+    } catch (err) {
+      hilog.warn(0x3F00, 'BrowserView', '[BrowserHealth] Recover loadUrl failed: %{public}s', `${err}`);
+    }
   }
 
   private closePopupWindow(id: number): void {
@@ -345,7 +396,11 @@ export struct BrowserView {
       Stack() {
         Web({ src: this.browserManager.currentUrl, controller: this.browserManager.controller })
           .onControllerAttached(() => {
+            this.webAttached = true;
             this.browserManager.notifyControllerAttached();
+            if (this.renderNeedsRecover) {
+              this.recoverWebview('controller_attached');
+            }
             this.checkCdpConnection();
           })
           .onAppear(() => {
@@ -421,6 +476,8 @@ export struct BrowserView {
           .onPageEnd((event) => {
             if (event) {
               this.isLoading = false;
+              this.renderNeedsRecover = false;
+              this.recoverAttempts = 0;
               this.urlInput = event.url;
               this.currentLoadedUrl = event.url;
               this.browserManager.onPageEnd(event.url);
@@ -468,6 +525,19 @@ export struct BrowserView {
               } catch (_err) {}
 
               this.checkCdpConnection();
+            }
+          })
+          .onRenderExited((event: OnRenderExitedEvent) => {
+            this.handleRenderExited(event ? event.renderExitReason : -1);
+          })
+          .onRenderProcessNotResponding((data: RenderProcessNotRespondingData) => {
+            const inBg = AppStorage.get<boolean>('appInBackground') === true;
+            hilog.warn(0x3F00, 'BrowserView', '[BrowserHealth] ArkWeb render process not responding (reason=%{public}d, inBackground=%{public}s)',
+              data ? data.reason : -1, inBg ? 'true' : 'false');
+            if (!inBg && this.webAttached) {
+              this.recoverWebview('render_not_responding');
+            } else {
+              this.renderNeedsRecover = true;
             }
           })
           .onErrorReceive((event) => {

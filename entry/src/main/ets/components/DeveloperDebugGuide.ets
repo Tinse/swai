@@ -163,54 +163,43 @@ export struct DeveloperDebugGuide {
   }
 
   build() {
-    if (!this.isOpen) {
-      Column()
-        .width(0)
-        .height(0)
-        .hitTestBehavior(HitTestMode.None)
-    } else {
-      Stack({ alignContent: Alignment.Center }) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor('rgba(15, 23, 42, 0.65)')
-          .onClick(() => {
-            if (this.onClose) {
-              this.onClose();
+    if (this.isOpen) {
+      Column() {
+        // 1. Standard HarmonyOS Full-Screen Top Navigation Bar
+        Stack({ alignContent: Alignment.Center }) {
+          Row() {
+            Button({ type: ButtonType.Circle, stateEffect: true }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(20)
+                .fontColor([$r('sys.color.icon_primary')])
             }
-          })
+            .width(38)
+            .height(38)
+            .backgroundColor(Color.Transparent)
+            .clickEffect({ level: ClickEffectLevel.LIGHT })
+            .onClick(() => {
+              if (this.onClose) {
+                this.onClose();
+              }
+            })
 
+            Blank()
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.connected ? '开发者调试' : '开发者调试向导')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 10, right: 10 })
+
+        // 2. Full-Screen Scrollable Content
         Scroll() {
           Column({ space: 14 }) {
-            // Modal Title Header
-            Row() {
-              Row({ space: 8 }) {
-                Text(this.connected ? '⚡' : '🛠️')
-                  .fontSize(18)
-                Text(this.connected ? '开发者调试状态' : '开发者调试配置向导')
-                  .fontSize(17)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor('#0f172a')
-              }
-              .layoutWeight(1)
-
-              Button({ type: ButtonType.Circle }) {
-                Text('✕')
-                  .fontSize(13)
-                  .fontColor('#64748b')
-              }
-              .width(30)
-              .height(30)
-              .backgroundColor('#f1f5f9')
-              .onClick(() => {
-                if (this.onClose) {
-                  this.onClose();
-                }
-              })
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
             // Live Status Banner
             Column({ space: 6 }) {
               Row({ space: 8 }) {
@@ -224,7 +213,7 @@ export struct DeveloperDebugGuide {
                     .fill(this.getBannerDotColor())
                 }
                 Text(this.getBannerTitle())
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontWeight(FontWeight.Bold)
                   .fontColor('#0f172a')
                   .layoutWeight(1)
@@ -239,9 +228,9 @@ export struct DeveloperDebugGuide {
                 .width('100%')
             }
             .width('100%')
-            .padding(12)
+            .padding(14)
             .backgroundColor(this.getBannerBgColor())
-            .borderRadius(12)
+            .borderRadius(16)
             .border({ width: 1, color: this.getBannerBorderColor() })
 
             if (this.connected) {
@@ -251,19 +240,18 @@ export struct DeveloperDebugGuide {
             }
           }
           .width('100%')
-          .padding(18)
+          .padding({ left: 16, right: 16, top: 8, bottom: 32 })
         }
-        .width('90%')
-        .constraintSize({ maxHeight: '84%' })
-        .backgroundColor('#ffffff')
-        .borderRadius(20)
-        .shadow({ radius: 32, color: 'rgba(0,0,0,0.28)', offsetY: 8 })
-        .scrollBar(BarState.Auto)
+        .layoutWeight(1)
+        .width('100%')
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
       .height('100%')
-      .animation({ duration: 200, curve: Curve.EaseInOut })
+      .backgroundColor($r('sys.color.background_secondary'))
+      .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
     }
   }
 

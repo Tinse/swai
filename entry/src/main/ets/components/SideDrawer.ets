@@ -412,120 +412,178 @@ export struct SideDrawer {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      // 1. Semi-transparent Backdrop
-      if (this.isOpen) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor('rgba(0, 0, 0, 0.35)')
-          .onClick(() => {
-            if (this.onClose) {
-              this.onClose();
-            }
-          })
-          .animation({ duration: 240, curve: Curve.EaseInOut })
-      }
-
-      // 2. Sliding Drawer Panel (HarmonyOS grey-surface + white-card architecture)
+    if (this.isOpen) {
       Column() {
-        // Header: App Identity + Native Circular Close Button
-        Row({ space: 12 }) {
-          Row({ space: 10 }) {
-            Image($r('app.media.startIcon'))
-              .width(38)
-              .height(38)
-              .borderRadius(10)
-
-            Column({ space: 3 }) {
-              Text('Swai')
-                .fontSize(18)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('sys.color.font_primary'))
-
-              Row({ space: 5 }) {
-                Circle({ width: 6, height: 6 })
-                  .fill(this.getStatusDotColor())
-                Text(this.getDebugSummary().headerText)
-                  .fontSize(11)
-                  .fontColor($r('sys.color.font_secondary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+        // 1. Standard HarmonyOS Full-Screen Top Navigation Bar
+        Stack({ alignContent: Alignment.Center }) {
+          Row() {
+            Button({ type: ButtonType.Circle, stateEffect: true }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(20)
+                .fontColor([$r('sys.color.icon_primary')])
+            }
+            .width(38)
+            .height(38)
+            .backgroundColor(Color.Transparent)
+            .clickEffect({ level: ClickEffectLevel.LIGHT })
+            .onClick(() => {
+              if (this.onClose) {
+                this.onClose();
               }
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-          }
-          .layoutWeight(1)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            if (this.onOpenDebugGuide) {
-              this.onOpenDebugGuide();
-            }
-          })
+            })
 
-          Button({ type: ButtonType.Circle, stateEffect: true }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(17)
-              .fontColor([$r('sys.color.icon_primary')])
+            Blank()
           }
-          .width(34)
-          .height(34)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => {
-            if (this.onClose) {
-              this.onClose();
-            }
-          })
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text('设置')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
         }
         .width('100%')
-        .padding({ left: 18, right: 16, top: 52, bottom: 16 })
-        .alignItems(VerticalAlign.Center)
+        .height(48)
+        .padding({ left: 10, right: 10 })
 
-        // Scrollable Grouped Content (Spring edge effect, ClashBox List pattern)
+        // 2. Scrollable Grouped Settings Content (HarmonyOS grey-surface + white-card)
         List({ space: 12 }) {
-          // Group 1: Core Navigation Card
+          // App Identity & Status Summary Card
           ListItem() {
-            Column({ space: 2 }) {
-              SideDrawerNavRow({
-                symbolIcon: $r('sys.symbol.message_on_message_fill'),
-                label: 'Swai 智能体',
-                isSelected: this.activePage === 'dsh',
-                onClickItem: () => {
-                  this.activePage = 'dsh';
-                  if (this.onSelectPage) {
-                    this.onSelectPage('dsh');
-                  }
+            Row({ space: 14 }) {
+              Image($r('app.media.startIcon'))
+                .width(46)
+                .height(46)
+                .borderRadius(12)
+
+              Column({ space: 4 }) {
+                Text('Swai')
+                  .fontSize(17)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('sys.color.font_primary'))
+
+                Row({ space: 6 }) {
+                  Circle({ width: 6, height: 6 })
+                    .fill(this.getStatusDotColor())
+                  Text(this.getDebugSummary().headerText)
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(18)
+                .fontColor([$r('sys.color.icon_tertiary')])
+            }
+            .width('100%')
+            .padding({ left: 16, right: 14, top: 14, bottom: 14 })
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(20)
+            .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT })
+            .onClick(() => {
+              if (this.onOpenDebugGuide) {
+                this.onOpenDebugGuide();
+              }
+            })
+          }
+
+          // Section Title: Workspace Tools
+          ListItem() {
+            Text('工作区')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_secondary'))
+              .padding({ left: 12, top: 4 })
+          }
+
+          // Group: Workspace Navigation Card (Terminal + Browser)
+          ListItem() {
+            Column() {
+              Row({ space: 12 }) {
+                SymbolGlyph($r('sys.symbol.doc_plaintext'))
+                  .fontSize(20)
+                  .fontColor([$r('sys.color.icon_emphasize')])
+                  .renderingStrategy(SymbolRenderingStrategy.MULTIPLE_OPACITY)
+
+                Column({ space: 2 }) {
+                  Text('Shell 终端')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                    .maxLines(1)
+
+                  Text('本地调试命令与实时终端输出')
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .maxLines(1)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(18)
+                  .fontColor([$r('sys.color.icon_tertiary')])
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 56 })
+              .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => {
+                this.activePage = 'console';
+                if (this.onSelectPage) {
+                  this.onSelectPage('console');
                 }
               })
 
-              SideDrawerNavRow({
-                symbolIcon: $r('sys.symbol.doc_plaintext'),
-                label: 'Shell 终端',
-                isSelected: this.activePage === 'console',
-                onClickItem: () => {
-                  this.activePage = 'console';
-                  if (this.onSelectPage) {
-                    this.onSelectPage('console');
-                  }
-                }
-              })
+              Divider()
+                .color($r('sys.color.comp_divider'))
+                .strokeWidth(0.5)
+                .margin({ left: 48, right: 16 })
 
-              SideDrawerNavRow({
-                symbolIcon: $r('sys.symbol.compass_circle'),
-                label: '浏览器',
-                isSelected: this.activePage === 'browser',
-                onClickItem: () => {
-                  this.activePage = 'browser';
-                  if (this.onSelectPage) {
-                    this.onSelectPage('browser');
-                  }
+              Row({ space: 12 }) {
+                SymbolGlyph($r('sys.symbol.compass_circle'))
+                  .fontSize(20)
+                  .fontColor([$r('sys.color.icon_emphasize')])
+                  .renderingStrategy(SymbolRenderingStrategy.MULTIPLE_OPACITY)
+
+                Column({ space: 2 }) {
+                  Text('内置浏览器')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                    .maxLines(1)
+
+                  Text('快捷网页访问与智能体联动浏览')
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .maxLines(1)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(18)
+                  .fontColor([$r('sys.color.icon_tertiary')])
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 56 })
+              .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => {
+                this.activePage = 'browser';
+                if (this.onSelectPage) {
+                  this.onSelectPage('browser');
                 }
               })
             }
             .width('100%')
-            .padding(6)
             .backgroundColor($r('sys.color.comp_background_list_card'))
             .borderRadius(20)
           }
@@ -539,7 +597,7 @@ export struct SideDrawer {
               .padding({ left: 12, top: 4 })
           }
 
-          // Group 2: Unified System Settings Card (Debug + Keep-Alive + Thinking Capsule)
+          // Group: Unified System Settings Card (Debug + Keep-Alive + Thinking Capsule + SSH)
           ListItem() {
             Column() {
               // Row 1: Developer Debugging
@@ -579,8 +637,8 @@ export struct SideDrawer {
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')
-              .constraintSize({ minHeight: 56 })
-              .padding({ left: 14, right: 12, top: 10, bottom: 10 })
+              .constraintSize({ minHeight: 58 })
+              .padding({ left: 16, right: 14, top: 10, bottom: 10 })
               .alignItems(VerticalAlign.Center)
               .clickEffect({ level: ClickEffectLevel.LIGHT })
               .onClick(() => {
@@ -592,7 +650,7 @@ export struct SideDrawer {
               Divider()
                 .color($r('sys.color.comp_divider'))
                 .strokeWidth(0.5)
-                .margin({ left: 46, right: 14 })
+                .margin({ left: 48, right: 16 })
 
               // Row 2: Background Keep-Alive (ClashBox MENU pattern)
               Row({ space: 12 }) {
@@ -628,8 +686,8 @@ export struct SideDrawer {
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')
-              .constraintSize({ minHeight: 56 })
-              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .constraintSize({ minHeight: 58 })
+              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
               .alignItems(VerticalAlign.Center)
               .clickEffect({ level: ClickEffectLevel.LIGHT })
               .bindMenu(this.showKeepAliveMenu, this.KeepAliveModeMenu(), {
@@ -645,7 +703,7 @@ export struct SideDrawer {
               Divider()
                 .color($r('sys.color.comp_divider'))
                 .strokeWidth(0.5)
-                .margin({ left: 46, right: 14 })
+                .margin({ left: 48, right: 16 })
 
               // Row 3: Thinking Capsule (ClashBox toggleRowList pattern)
               Row({ space: 12 }) {
@@ -675,8 +733,8 @@ export struct SideDrawer {
                   .hitTestBehavior(HitTestMode.None)
               }
               .width('100%')
-              .constraintSize({ minHeight: 56 })
-              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .constraintSize({ minHeight: 58 })
+              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
               .alignItems(VerticalAlign.Center)
               .clickEffect({ level: ClickEffectLevel.LIGHT })
               .onClick(() => {
@@ -686,7 +744,7 @@ export struct SideDrawer {
               Divider()
                 .color($r('sys.color.comp_divider'))
                 .strokeWidth(0.5)
-                .margin({ left: 46, right: 14 })
+                .margin({ left: 48, right: 16 })
 
               // Row 4: Local Linux / Remote SSH (HiSH)
               Row({ space: 12 }) {
@@ -724,8 +782,8 @@ export struct SideDrawer {
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')
-              .constraintSize({ minHeight: 56 })
-              .padding({ left: 14, right: 12, top: 10, bottom: 10 })
+              .constraintSize({ minHeight: 58 })
+              .padding({ left: 16, right: 14, top: 10, bottom: 10 })
               .alignItems(VerticalAlign.Center)
               .clickEffect({ level: ClickEffectLevel.LIGHT })
               .bindSheet($$this.showRemoteSshSheet, this.RemoteSshSheet(), {
@@ -743,54 +801,55 @@ export struct SideDrawer {
             .backgroundColor($r('sys.color.comp_background_list_card'))
             .borderRadius(20)
           }
+
+          // Group: About Swai Card
+          ListItem() {
+            Row({ space: 12 }) {
+              SymbolGlyph($r('sys.symbol.info_circle'))
+                .fontSize(20)
+                .fontColor([$r('sys.color.icon_secondary')])
+
+              Text('关于 Swai')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+
+              Row({ space: 6 }) {
+                if (this.appUpdateShowBadge) {
+                  Circle({ width: 7, height: 7 })
+                    .fill($r('sys.color.alert'))
+                }
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(18)
+                  .fontColor([$r('sys.color.icon_tertiary')])
+              }
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+            .height(56)
+            .padding({ left: 16, right: 14 })
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(20)
+            .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT })
+            .onClick(() => {
+              if (this.onOpenAbout) {
+                this.onOpenAbout();
+              }
+            })
+          }
         }
         .layoutWeight(1)
         .width('100%')
-        .padding({ left: 14, right: 14 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 28 })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-
-        // Lightweight Native Footer (Mika-inspired "关于 Swai •" non-intrusive update badge)
-        Row() {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.info_circle'))
-              .fontSize(16)
-              .fontColor([$r('sys.color.icon_secondary')])
-            Text('关于 Swai')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-
-            if (this.appUpdateShowBadge) {
-              Circle({ width: 7, height: 7 })
-                .fill($r('sys.color.alert'))
-            }
-          }
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(12)
-          .alignItems(VerticalAlign.Center)
-          .clickEffect({ level: ClickEffectLevel.LIGHT })
-          .onClick(() => {
-            if (this.onOpenAbout) {
-              this.onOpenAbout();
-            }
-          })
-        }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 8, bottom: 28 })
-        .alignItems(VerticalAlign.Center)
       }
-      .width('78%')
-      .constraintSize({ maxWidth: 320 })
+      .width('100%')
       .height('100%')
       .backgroundColor($r('sys.color.background_secondary'))
-      .borderRadius({ topRight: 24, bottomRight: 24 })
-      .shadow({ radius: 28, color: 'rgba(0, 0, 0, 0.14)', offsetX: 4, offsetY: 0 })
-      .offset({ x: this.isOpen ? 0 : -360 })
-      .animation({ duration: 260, curve: Curve.FastOutSlowIn })
+      .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
     }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(this.isOpen ? HitTestMode.Default : HitTestMode.None)
   }
 }

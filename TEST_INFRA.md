@@ -149,8 +149,8 @@ Each feature F1 through F18 is partitioned into equivalence classes with at leas
 
 ### Feature F13: Float Window Synchronization
 - **T1-F13-01**: Active tickets list syncs to `AppStorage` key `'ActiveTickets'`.
-- **T1-F13-02**: Floating window (`FloatPanel.ets`) reflects real-time task counts and statuses.
-- **T1-F13-03**: Status transitions in background worker immediately update floating window badge.
+- **T1-F13-02**: (Obsolete) The `TYPE_FLOAT` floating window (`FloatPanel.ets`) was removed on 2026-12-05; background status is shown by the Thinking Capsule only.
+- **T1-F13-03**: (Obsolete) See T1-F13-02.
 - **T1-F13-04**: Floating window abort action triggers identical state transition as main window.
 - **T1-F13-05**: Window destruction does not corrupt TicketStore or running background workers.
 
