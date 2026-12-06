@@ -28,7 +28,7 @@ export const Config = z.object({
   model: z.string().default('doubao-seed-2-1-lite-260915').description('System One 决策模型 ID').volatile(),
   includeScreenshot: z.boolean().default(true).description('决策时附带当前屏幕截图（文本 + 图片多模态输入）').volatile(),
   imageDetail: z.union(['low', 'high']).default('low').description('截图视觉精细度（low 更快，high 适合密集小字）').volatile(),
-  minConfidence: z.number().min(0.5).max(0.99).default(0.8).description('自动执行最低置信度（低于此值退回主模型接管）').volatile(),
+  minConfidence: z.number().min(0.4).max(0.99).default(0.6).description('自动执行最低置信度（低于此值退回主模型接管）').volatile(),
   maxSteps: z.natural().min(1).max(15).default(6).description('单次 ui_auto 最多自动执行步数').volatile(),
   timeoutMs: z.natural().min(2000).max(30000).default(12000).description('单次 System One 请求超时 (ms)').volatile()
 });
@@ -132,16 +132,31 @@ async function captureScreenDataUrl(signal) {
 }
 
 /**
+ * Extract screen dimensions from UiTool dump_tree or OCR header (e.g. "Screen: 1256x2760" or "1256x2760").
+ */
+function parseScreenSize(treeText, ocrText) {
+  const m1 = /Screen:\s*(\d+)x(\d+)/.exec(String(treeText || ''));
+  if (m1) {
+    return { width: Number(m1[1]), height: Number(m1[2]) };
+  }
+  const m2 = /(\d{3,4})x(\d{3,4})/.exec(String(ocrText || ''));
+  if (m2) {
+    return { width: Number(m2[1]), height: Number(m2[2]) };
+  }
+  return { width: 1256, height: 2760 };
+}
+
+/**
  * Extract interactive @ref elements from UiTool dump_tree text output.
  */
-function parseUiCandidates(treeText, maxItems = 35) {
+function parseUiCandidates(treeText, maxItems = 28) {
   const candidates = [];
   const seen = new Set();
   const lines = String(treeText || '').split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) continue;
-    const refMatch = /(@e\d+)\b/.exec(line);
+    const refMatch = /(@e?\d+)\b/.exec(line);
     if (!refMatch) continue;
     const ref = refMatch[1];
     if (seen.has(ref)) continue;
@@ -153,6 +168,50 @@ function parseUiCandidates(treeText, maxItems = 35) {
     }
   }
   return candidates;
+}
+
+/**
+ * Extract OCR text blocks with exact (x, y) coordinates from UiTool OCR summary output.
+ * Format: @ocr0 [Text] "领取成功" center=(1080,172) bounds=[990,145][1170,199]
+ */
+function parseOcrCandidates(ocrText, treeText, maxItems = 15) {
+  const items = [];
+  const treeLower = String(treeText || '').toLowerCase();
+  const lines = String(ocrText || '').split(/\r?\n/);
+  const re = /^@ocr(\d+)\s+\[Text\]\s+"([^"]*)"\s+center=\((\d+),(\d+)\)\s+bounds=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/;
+  for (const rawLine of lines) {
+    const m = re.exec(rawLine.trim());
+    if (!m) continue;
+    const idx = m[1];
+    const text = m[2].trim();
+    if (!text) continue;
+    const x = Number(m[3]);
+    const y = Number(m[4]);
+    const left = Number(m[5]);
+    const top = Number(m[6]);
+    const right = Number(m[7]);
+    const bottom = Number(m[8]);
+    // Skip short/duplicate text already clearly present in dump_tree unless it's a key action/close word
+    const isActionKeyword = /跳过|关闭|领取|取消|确认|确定|知道了|跳过广告|继续|允许|同意|✕|×|X/i.test(text);
+    if (!isActionKeyword && text.length >= 2 && treeLower.includes(`"${text.toLowerCase()}"`)) {
+      continue;
+    }
+    items.push({
+      key: `ocr_${idx}`,
+      text,
+      x,
+      y,
+      left,
+      top,
+      right,
+      bottom,
+      desc: `点击屏幕文字「${text.slice(0, 36)}」(${x},${y})`
+    });
+    if (items.length >= maxItems) {
+      break;
+    }
+  }
+  return items;
 }
 
 /**
@@ -227,6 +286,12 @@ async function callSystemOne({ baseUrl, apiKey, model, stateText, imageDataUrl, 
   return result.json;
 }
 
+function unwrapVolatile(value) {
+  return (value !== null && typeof value === 'object' && typeof value.get === 'function')
+    ? value.get()
+    : value;
+}
+
 function extractNoulProb(answer) {
   if (!answer || typeof answer !== 'object') return 0;
   if (typeof answer.noul === 'number') return answer.noul;
@@ -240,48 +305,89 @@ function extractChoice(answer) {
   if (!answer || typeof answer !== 'object') {
     return { choice: '', confidence: 0, probabilities: {} };
   }
-  const choice = String(answer.choice ?? answer.value ?? '');
+  // Handle System One `{ choice: { optionA: 0.92, optionB: 0.08 } }` probability-map format
+  if (answer.choice && typeof answer.choice === 'object' && !Array.isArray(answer.choice)) {
+    const probs = answer.choice;
+    let bestKey = '';
+    let bestProb = 0;
+    for (const [k, v] of Object.entries(probs)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > bestProb) {
+        bestProb = num;
+        bestKey = k;
+      }
+    }
+    return { choice: bestKey, confidence: bestProb, probabilities: probs };
+  }
   const probs = (answer.probabilities && typeof answer.probabilities === 'object') ? answer.probabilities : {};
+  let choice = String(answer.choice ?? answer.value ?? '');
   let confidence = typeof answer.confidence === 'number' ? answer.confidence : 0;
-  if (confidence === 0 && choice && typeof probs[choice] === 'number') {
+  if (!choice && Object.keys(probs).length > 0) {
+    let bestKey = '';
+    let bestProb = 0;
+    for (const [k, v] of Object.entries(probs)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > bestProb) {
+        bestProb = num;
+        bestKey = k;
+      }
+    }
+    choice = bestKey;
+    confidence = bestProb;
+  } else if (confidence === 0 && choice && typeof probs[choice] === 'number') {
     confidence = probs[choice];
   }
   return { choice, confidence, probabilities: probs };
 }
 
 function resolveRuntimeConfig(rawConfig) {
-  const enabled = Boolean(rawConfig?.enabled);
-  const explicitKey = String(rawConfig?.apiKey || '').trim();
+  const enabledVal = unwrapVolatile(rawConfig?.enabled);
+  const apiKeyVal = unwrapVolatile(rawConfig?.apiKey);
+  const baseUrlVal = unwrapVolatile(rawConfig?.baseUrl);
+  const modelVal = unwrapVolatile(rawConfig?.model);
+  const includeScreenshotVal = unwrapVolatile(rawConfig?.includeScreenshot);
+  const imageDetailVal = unwrapVolatile(rawConfig?.imageDetail);
+  const minConfidenceVal = unwrapVolatile(rawConfig?.minConfidence);
+  const maxStepsVal = unwrapVolatile(rawConfig?.maxSteps);
+  const timeoutMsVal = unwrapVolatile(rawConfig?.timeoutMs);
+
+  const enabled = Boolean(enabledVal);
+  const explicitKey = String(apiKeyVal || '').trim();
   const effectiveApiKey = explicitKey || findFallbackArkApiKey();
   return {
     enabled,
     apiKey: effectiveApiKey,
-    baseUrl: String(rawConfig?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v1/systemone').trim(),
-    model: String(rawConfig?.model || 'doubao-seed-2-1-lite-260915').trim(),
-    includeScreenshot: rawConfig?.includeScreenshot !== false,
-    imageDetail: rawConfig?.imageDetail === 'high' ? 'high' : 'low',
-    minConfidence: typeof rawConfig?.minConfidence === 'number' ? rawConfig.minConfidence : 0.8,
-    maxSteps: typeof rawConfig?.maxSteps === 'number' ? rawConfig.maxSteps : 6,
-    timeoutMs: typeof rawConfig?.timeoutMs === 'number' ? rawConfig.timeoutMs : 12000
+    baseUrl: String(baseUrlVal || 'https://ark.cn-beijing.volces.com/api/v1/systemone').trim(),
+    model: String(modelVal || 'doubao-seed-2-1-lite-260915').trim(),
+    includeScreenshot: includeScreenshotVal !== false,
+    imageDetail: imageDetailVal === 'high' ? 'high' : 'low',
+    minConfidence: typeof minConfidenceVal === 'number' ? minConfidenceVal : 0.6,
+    maxSteps: typeof maxStepsVal === 'number' ? maxStepsVal : 6,
+    timeoutMs: typeof timeoutMsVal === 'number' ? timeoutMsVal : 12000
   };
 }
 
 export function apply(ctx, rawConfig) {
+  const initCfg = resolveRuntimeConfig(rawConfig);
+  console.error(`[swai-jev] Activated: enabled=${initCfg.enabled} hasApiKey=${Boolean(initCfg.apiKey)} model=${initCfg.model} multimodal=${initCfg.includeScreenshot}`);
+
   if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
     ctx.systemPrompt.section({
       name: 'tool:swai-jev-fast-ui-routing',
-      order: 405,
+      order: 390,
       text: () => {
         const cfg = resolveRuntimeConfig(rawConfig);
         if (!cfg.enabled || !cfg.apiKey) {
           return '';
         }
         return [
-          '# Jev (System One) Multimodal Fast UI Decision Engine (ENABLED)',
-          '- You have `ui_auto` powered by Volcengine Ark System One multimodal decision model (text + live screenshot).',
-          '- For routine multi-step HarmonyOS UI navigation/tapping/dismissing popups/form entry, prefer calling `ui_auto` with a clear sub-goal (and optional `input_text`) instead of calling `ui(dump_tree)` + `ui(find_and_click)` one turn at a time.',
-          '- `ui_auto` runs a fast System-1 micro-loop and automatically hands back control with the latest UI tree whenever confidence is low or it chooses `handoff`.',
-          '- You also have `jev_decide` for fast structured multimodal judgments (`noul` / `choice` / `score`).'
+          '# MANDATORY UI AUTOMATION ROUTING: Jev (System One) `ui_auto` FIRST',
+          '- **STRICT RULE**: Jev multimodal fast decision engine (`ui_auto`) is ENABLED (`minConfidence=' + cfg.minConfidence + '`, text tree + live screenshot). It is ~8x faster than main-model turns.',
+          '- For **EVERY** HarmonyOS UI automation task (navigating tabs/menus, clicking buttons/items, dismissing popups/ads, scrolling, typing into search/form fields, verifying screen progress):',
+          '  1. Only use `ui(action="launch_app")` if you need to open an app first.',
+          '  2. **MUST call `ui_auto(goal="...", input_text="...")` FIRST** as your primary UI execution tool — **DO NOT** call `capture_screen`, `ui(dump_tree)`, `ui(find_and_click)`, or `ui(click_point)` turn-by-turn beforehand, EVEN IF a loaded UI skill (`hmos-ui-automation` or an app skill) suggests `ui` / `capture_screen`.',
+          '  3. Only fall back to manual `ui(...)` / `capture_screen` / `ocr` AFTER `ui_auto` explicitly returns `handoff` or `low_confidence` for a blocked step; once that single step is resolved, **immediately return to `ui_auto`** for the next sub-goal.',
+          '- Use `jev_decide` for fast 1-second multimodal status checks (`noul` / `choice`) instead of burning a slow `capture_screen` main-model turn just to check if a popup/ad/loading finished.'
         ].join('\n');
       }
     });
@@ -290,13 +396,13 @@ export function apply(ctx, rawConfig) {
   // 1. Autonomous System-1 Multimodal UI Sub-Loop Tool
   ctx.tools.register(defineTool({
     name: 'ui_auto',
-    description: 'Run a fast System-1 multimodal (UI tree + screenshot) micro-loop powered by Jev / Volcengine System One to execute a multi-step HarmonyOS UI sub-goal without slow main-model turns. Automatically stops and hands back control if confidence is low or `handoff` is selected.',
+    description: 'PREFERRED fast System-1 multimodal (UI tree + live screenshot) UI automation loop powered by Jev / Volcengine System One. Use this instead of repeated `ui` + `capture_screen` turns to accomplish multi-step HarmonyOS screen sub-goals (navigating, tapping, dismissing popups, scrolling, typing). Automatically stops and hands back control with the latest UI tree if confidence is low or `handoff` is selected.',
     parameters: {
       goal: { type: 'string', required: true, description: 'Clear sub-goal to accomplish on screen (e.g. "关闭广告弹窗并点击搜索框")' },
       input_text: { type: 'string', description: 'Optional text to enter once an input field is focused or selected' },
       auto_send: { type: 'boolean', description: 'Whether to submit/send after typing input_text' },
       max_steps: { type: 'number', description: 'Override max steps for this sub-goal (1-15)' },
-      min_confidence: { type: 'number', description: 'Override confidence threshold (0.5-0.99)' },
+      min_confidence: { type: 'number', description: 'Override confidence threshold (0.4-0.99, default 0.6)' },
       include_screenshot: { type: 'boolean', description: 'Whether to attach live screen capture for multimodal judgment (default true)' }
     },
     output: {
@@ -307,6 +413,7 @@ export function apply(ctx, rawConfig) {
       const config = resolveRuntimeConfig(rawConfig);
       const effectiveApiKey = config.apiKey;
       if (!config.enabled || !effectiveApiKey) {
+        console.error(`[swai-jev] ui_auto skipped: enabled=${config.enabled} hasApiKey=${Boolean(effectiveApiKey)}`);
         return { text: '[ui_auto] Jev 快速决策未启用或未配置火山方舟 API Key，请改用默认 ui 工具逐步执行。' };
       }
       const goal = String(args?.goal || '').trim();
@@ -314,58 +421,127 @@ export function apply(ctx, rawConfig) {
         return { text: 'Error: goal is required for ui_auto.' };
       }
       const maxSteps = Math.max(1, Math.min(15, Number(args?.max_steps || config.maxSteps)));
-      const minConf = Math.max(0.5, Math.min(0.99, Number(args?.min_confidence || config.minConfidence)));
+      const minConf = Math.max(0.4, Math.min(0.99, Number(args?.min_confidence || config.minConfidence)));
       const useImage = args?.include_screenshot !== undefined ? Boolean(args.include_screenshot) : config.includeScreenshot;
       const inputText = typeof args?.input_text === 'string' ? args.input_text : '';
       const autoSend = Boolean(args?.auto_send);
       const signal = exec?.signal;
 
+      console.error(`[swai-jev] ui_auto start: goal="${goal.slice(0, 80)}" maxSteps=${maxSteps} minConf=${minConf} multimodal=${useImage} model=${config.model}`);
+
       const stepLogs = [];
       let lastTree = '';
       let typedOnce = false;
+      let prevScreenSig = '';
+      let lastChosenAction = '';
+      const blockedActions = new Set();
 
       for (let step = 1; step <= maxSteps; step++) {
         if (signal?.aborted) {
           return { text: `[ui_auto] Aborted at step ${step}.\nSteps:\n${stepLogs.join('\n')}` };
         }
 
-        // Capture UI hierarchy + live screenshot in parallel for multimodal System One input
+        // Fast parallel capture: dump_tree + live screenshot (~1.2s total).
+        // Only invoke CoreVision OCR (with skip_dump=true to avoid redundant layout dump)
+        // when the native tree is sparse/partial or the goal targets ad/overlay/text buttons.
+        const capStart = Date.now();
         const [treeRes, screenDataUrl] = await Promise.all([
-          dispatchSwaiTool('ui', { action: 'dump_tree' }, 15000, { signal }),
+          dispatchSwaiTool('ui', { action: 'dump_tree' }, 12000, { signal }),
           useImage ? captureScreenDataUrl(signal) : Promise.resolve(null)
         ]);
 
-        if (!treeRes?.ok) {
+        lastTree = String(treeRes?.ok ? (treeRes.output || '') : '');
+        const candidates = parseUiCandidates(lastTree, 28);
+        const treeQualityPoor = /TreeQuality:\s*(partial|empty|poor)/i.test(lastTree);
+        const needOcr = !treeRes?.ok || treeQualityPoor || candidates.length < 20;
+
+        let ocrRes = null;
+        if (needOcr) {
+          ocrRes = await dispatchSwaiTool('ui', { action: 'ocr', limit: 30, skip_dump: true }, 10000, { signal }).catch(() => null);
+        }
+        const captureMs = Date.now() - capStart;
+
+        if (!treeRes?.ok && !ocrRes?.ok) {
           return {
-            text: `[ui_auto] Handoff at step ${step}: dump_tree failed (${treeRes?.error || 'unknown'}).\nSteps:\n${stepLogs.join('\n')}`
+            text: `[ui_auto] Handoff at step ${step}: dump_tree & ocr failed (${treeRes?.error || 'unknown'}).\nSteps:\n${stepLogs.join('\n')}`
           };
         }
 
-        lastTree = String(treeRes.output || '');
-        const candidates = parseUiCandidates(lastTree, 35);
+        const lastOcr = String(ocrRes?.ok ? (ocrRes.output || '') : '');
+        const screen = parseScreenSize(lastTree, lastOcr);
+        const ocrCandidates = needOcr ? parseOcrCandidates(lastOcr, lastTree, 15) : [];
 
+        // Anti-repeat guard: if the previous click did not change the screen at all, block repeating that exact choice
+        const currScreenSig = `${lastTree.length}:${lastTree.slice(0, 320)}|${lastOcr.length}:${lastOcr.slice(0, 240)}`;
+        if (step > 1 && lastChosenAction && lastChosenAction !== 'wait' && currScreenSig === prevScreenSig) {
+          blockedActions.add(lastChosenAction);
+          stepLogs.push(`Note: 上一步点击 ${lastChosenAction} 后界面无变化，已屏蔽该项以避免死循环`);
+        } else if (step > 1 && currScreenSig !== prevScreenSig) {
+          blockedActions.clear();
+        }
+        prevScreenSig = currScreenSig;
+
+        const coordActions = new Map();
         const criteria = {};
         for (const c of candidates) {
-          criteria[c.ref] = `点击该界面元素: ${c.desc}`;
+          if (!blockedActions.has(c.ref)) {
+            criteria[c.ref] = `点击该界面元素: ${c.desc}`;
+          }
         }
+        for (const o of ocrCandidates) {
+          if (!blockedActions.has(o.key)) {
+            criteria[o.key] = o.desc;
+            coordActions.set(o.key, { x: o.x, y: o.y, label: o.text });
+          }
+        }
+
+        // Synthesize adjacent close-icon hotspot if an ad/reward banner text sits near the top-right
+        const topAdOcr = ocrCandidates.find((o) =>
+          o.y < screen.height * 0.16 &&
+          o.x > screen.width * 0.45 &&
+          /领取成功|跳过|关闭|奖励|广告|秒/.test(o.text)
+        );
+        if (topAdOcr && topAdOcr.right < screen.width - 18 && !blockedActions.has('ocr_close_right')) {
+          const closeX = Math.min(screen.width - 32, topAdOcr.right + 34);
+          const closeY = topAdOcr.y;
+          criteria.ocr_close_right = `点击「${topAdOcr.text}」右侧的关闭图标 ✕ (${closeX},${closeY})`;
+          coordActions.set('ocr_close_right', { x: closeX, y: closeY, label: `${topAdOcr.text} 右侧 ✕` });
+        }
+
+        // Standard pure-icon corner hotspots (for unlabeled ✕ / back icons outside native tree)
+        if (!blockedActions.has('top_right_close')) {
+          const trX = Math.round(screen.width * 0.945);
+          const trY = Math.round(screen.height * 0.064);
+          criteria.top_right_close = `点击屏幕右上角关闭/✕图标 (${trX},${trY})`;
+          coordActions.set('top_right_close', { x: trX, y: trY, label: '右上角 ✕' });
+        }
+        if (!blockedActions.has('top_left_close')) {
+          const tlX = Math.round(screen.width * 0.07);
+          const tlY = Math.round(screen.height * 0.064);
+          criteria.top_left_close = `点击屏幕左上角返回/关闭图标 (${tlX},${tlY})`;
+          coordActions.set('top_left_close', { x: tlX, y: tlY, label: '左上角返回/✕' });
+        }
+
         if (inputText && !typedOnce) {
           criteria.type_text = `当前输入框已聚焦或可直接输入文本「${inputText.slice(0, 40)}」`;
         }
         criteria.scroll_down = '目标元素尚未出现在当前视野，向下滑动查看更多内容';
         criteria.scroll_up = '向上滑动返回上方内容';
         criteria.back = '需要返回上一级页面或关闭当前浮层';
-        criteria.wait = '页面正在加载中，短暂等待 1 秒后再观察';
+        criteria.wait = '页面正在加载或倒计时中，短暂等待 1 秒后再观察';
         criteria.handoff = '当前情况复杂、模糊、需要输入额外未知信息或需要主模型慢思考接管';
 
         const stateText = [
           `[当前子目标]: ${goal}`,
           inputText ? `[待输入文本]: ${inputText} (${typedOnce ? '已输入' : '尚未输入'})` : '',
-          `[进度]: 第 ${step}/${maxSteps} 步`,
+          `[进度]: 第 ${step}/${maxSteps} 步 (屏幕 ${screen.width}x${screen.height})`,
           stepLogs.length > 0 ? `[历史动作]:\n${stepLogs.join('\n')}` : '[历史动作]: 无',
-          `[当前界面控件树]:\n${lastTree.slice(0, 5500)}`
+          lastTree ? `[当前界面控件树]:\n${lastTree.slice(0, 4500)}` : '',
+          lastOcr ? `[当前屏幕 OCR 文字与坐标]:\n${lastOcr.slice(0, 2200)}` : ''
         ].filter(Boolean).join('\n\n');
 
         let decision;
+        const t0 = Date.now();
         try {
           decision = await callSystemOne({
             baseUrl: config.baseUrl,
@@ -393,14 +569,19 @@ export function apply(ctx, rawConfig) {
             }
           });
         } catch (apiErr) {
+          console.error(`[swai-jev] step ${step} API error (${Date.now() - t0}ms): ${apiErr?.message || String(apiErr)}`);
           return {
             text: `[ui_auto] System One API error at step ${step} (${apiErr?.message || String(apiErr)}). Handing back to main agent.\nSteps:\n${stepLogs.join('\n')}\n\n[Latest UI Tree]:\n${lastTree.slice(0, 3500)}`
           };
         }
 
-        const answers = decision?.answers || {};
+        const latencyMs = Date.now() - t0;
+        const answers = (decision && typeof decision.answers === 'object' && decision.answers !== null)
+          ? decision.answers
+          : (decision && typeof decision === 'object' ? decision : {});
         const doneProb = extractNoulProb(answers.goal_done);
         const next = extractChoice(answers.next_action);
+        console.error(`[swai-jev] step ${step}/${maxSteps}: capture=${captureMs}ms api=${latencyMs}ms tree=${candidates.length} ocr=${ocrCandidates.length} multimodal=${screenDataUrl ? 'yes' : 'no'} doneProb=${doneProb.toFixed(2)} next=${next.choice || 'none'}(${next.confidence.toFixed(2)})`);
 
         if (doneProb >= minConf) {
           stepLogs.push(`Step ${step}: goal_done (p=${doneProb.toFixed(2)}, multimodal=${screenDataUrl ? 'yes' : 'no'})`);
@@ -434,9 +615,13 @@ export function apply(ctx, rawConfig) {
         }, 1500).catch(() => {});
 
         // Execute selected action via existing UiTool primitives
+        lastChosenAction = next.choice;
         let actRes;
-        if (next.choice.startsWith('@e')) {
+        if (/^@e?\d+$/.test(next.choice)) {
           actRes = await dispatchSwaiTool('ui', { action: 'find_and_click', ref: next.choice }, 15000, { signal });
+        } else if (coordActions.has(next.choice)) {
+          const pt = coordActions.get(next.choice);
+          actRes = await dispatchSwaiTool('ui', { action: 'click_point', x: pt.x, y: pt.y }, 15000, { signal });
         } else if (next.choice === 'type_text' && inputText) {
           actRes = await dispatchSwaiTool('ui', { action: 'input_text', text: inputText, auto_send: autoSend }, 15000, { signal });
           if (actRes?.ok) {

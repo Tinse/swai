@@ -1345,14 +1345,17 @@ export class UiTool {
     const rawLimit = typeof args['limit'] === 'number' ? Math.round(args['limit'] as number) : 60;
     const limit = Math.max(1, Math.min(200, rawLimit));
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
+    const skipDump = Boolean(args['skip_dump']);
     let roiBounds: OcrRoiBounds | undefined = undefined;
     let excludeBounds = UiTool.toOcrExcludeBounds(undefined);
-    try {
-      const tree = await UiTool.dumpAndParse(false, bundleName);
-      roiBounds = UiTool.toOcrRoiBounds(tree.activeWindowBounds);
-      excludeBounds = UiTool.toOcrExcludeBounds(tree);
-    } catch (_e) {
-      // Fall back to full-screen OCR if dumpLayout is unavailable
+    if (!skipDump) {
+      try {
+        const tree = await UiTool.dumpAndParse(false, bundleName);
+        roiBounds = UiTool.toOcrRoiBounds(tree.activeWindowBounds);
+        excludeBounds = UiTool.toOcrExcludeBounds(tree);
+      } catch (_e) {
+        // Fall back to full-screen OCR if dumpLayout is unavailable
+      }
     }
     const result = await PhoneOcr.recognizeScreen(roiBounds, excludeBounds);
     if (!result.ok) {
