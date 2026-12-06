@@ -43,7 +43,7 @@
           <p class="hero-sub">端侧原生运行 DeepSeek Harness，免 Root 操控应用、日历与文件图库，数据全程不离机。</p>
           <div class="hero-cta-wrap">
             <a class="primary-cta" id="hero-download-cta" href="https://github.com/shuwei-ai/swai/releases/latest" target="_blank" rel="noopener noreferrer">
-              下载 <span id="hero-release-version">v1.0.6</span> 未签名包
+              下载 <span id="hero-release-version">v1.0.7</span> 未签名包
               <span aria-hidden="true">→</span>
             </a>
           </div>
@@ -251,6 +251,34 @@
             <h3>本地 Linux / 远程 SSH</h3>
             <p>支持一键预填 HiSH 本地 Linux（127.0.0.1:2222）及任意远程 SSH 主机。启用后 AI 可通过 <code>remote_bash</code> 执行 <code>apk</code>、<code>pip</code>、<code>npm</code>、<code>git</code> 等完整开发命令。</p>
           </article>
+
+          <article class="bento-tile bento-tile--wide">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 360 110" fill="none">
+                <rect x="8" y="18" width="150" height="74" rx="14" fill="rgba(139,92,246,0.18)" stroke="rgba(167,139,250,0.5)"/>
+                <text x="83" y="50" text-anchor="middle" fill="#F8FAFC" font-size="13" font-weight="700">Jev 快决策 (System 1)</text>
+                <text x="83" y="70" text-anchor="middle" fill="#C4B5FD" font-size="11">控件树 + 屏幕截图多模态</text>
+                <path d="M160 55 H198" stroke="#A78BFA" stroke-width="2" stroke-dasharray="4 4"/>
+                <rect x="200" y="18" width="152" height="74" rx="14" fill="rgba(37,99,235,0.16)" stroke="rgba(96,165,250,0.45)"/>
+                <text x="276" y="50" text-anchor="middle" fill="#F8FAFC" font-size="13" font-weight="700">DeepSeek 主模型</text>
+                <text x="276" y="70" text-anchor="middle" fill="#94A3B8" font-size="11">ui_auto 闭环 · 低置信接管</text>
+              </svg>
+            </div>
+            <h3>Jev 多模态 UI 加速（双模型协同）</h3>
+            <p>原生集成火山方舟 System One（<code>@swai/dsh-jev</code>），与 DeepSeek 主模型并行协同：并发采集文本控件树与实时截图完成低延迟 UI 操作，复杂或低置信场景自动交回主模型。</p>
+          </article>
+
+          <article class="bento-tile">
+            <div class="bento-visual" aria-hidden="true">
+              <svg viewBox="0 0 240 110" fill="none">
+                <rect x="16" y="18" width="208" height="74" rx="14" fill="rgba(56,189,248,0.14)" stroke="rgba(56,189,248,0.45)"/>
+                <text x="120" y="49" text-anchor="middle" fill="#F8FAFC" font-size="13" font-weight="700">DSH 0.2.3-alpha.4</text>
+                <text x="120" y="71" text-anchor="middle" fill="#94A3B8" font-size="11">插件管理 · 配置文件直编 · 后台防白屏</text>
+              </svg>
+            </div>
+            <h3>原生插件管理与后台自愈</h3>
+            <p>完整启用 DSH 插件管理与应用内配置文件查看/编辑，并内置 ArkWeb 渲染进程回收自动恢复与统一全屏原生导航。</p>
+          </article>
         </div>
 
         <div class="ssh-showcase reveal" style="margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: start;">
@@ -322,8 +350,8 @@ node tools/fetch_deps.mjs
             </ol>
 
             <div class="release-row">
-              <span class="release-meta">最新版本 <strong id="release-meta-version">v1.0.6</strong></span>
-              <a class="primary-cta" id="release-direct-download" href="https://github.com/shuwei-ai/swai/releases/download/v1.0.6/Swai-1.0.6-unsigned.hap" target="_blank" rel="noopener noreferrer">下载未签名 HAP →</a>
+              <span class="release-meta">最新版本 <strong id="release-meta-version">v1.0.7</strong></span>
+              <a class="primary-cta" id="release-direct-download" href="https://github.com/shuwei-ai/swai/releases/download/v1.0.7/Swai-1.0.7-unsigned.hap" target="_blank" rel="noopener noreferrer">下载未签名 HAP →</a>
             </div>
           </div>
         </div>
