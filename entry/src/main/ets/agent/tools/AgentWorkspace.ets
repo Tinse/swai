@@ -18,9 +18,9 @@ import { BridgeController } from '../../common/BridgeController';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'AgentWorkspace';
-const DSH_RUNTIME_VERSION: string = '0.2.3-alpha.2';
-const DSH_ARCHIVE_STAMP: string = '0.2.3-alpha.2-slim2-bundle1';
-const DSH_PATCH_STAMP: string = '0.2.3-alpha.2-perf11';
+const DSH_RUNTIME_VERSION: string = '0.2.3-alpha.4';
+const DSH_ARCHIVE_STAMP: string = '0.2.3-alpha.4-slim1-bundle1';
+const DSH_PATCH_STAMP: string = '0.2.3-alpha.4-perf10';
 const PUBLIC_STORAGE_PERMISSIONS: Permissions[] = [
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY'
@@ -317,8 +317,73 @@ export class AgentWorkspace {
       // fall through to full sync & patch
     }
 
-    // Ensure bridge directory exists before writing bridge scripts
+    // Ensure bridge directory & @swai/dsh-jev scoped DSH plugin package exist in both runtime and workspace/.dsh
+    const wsJevDir = `${this.context.filesDir}/workspace/.dsh/node_modules/@swai/dsh-jev`;
+    const jevPkgDirs: string[] = [
+      `${runtimeDir}/node_modules/@swai/dsh-jev`,
+      wsJevDir
+    ];
     this.ensureDir(`${runtimeDir}/bridge`);
+    this.ensureDir(`${this.context.filesDir}/workspace`);
+    this.ensureDir(`${this.context.filesDir}/workspace/.dsh`);
+    this.ensureDir(`${this.context.filesDir}/workspace/.dsh/node_modules`);
+    this.ensureDir(`${this.context.filesDir}/workspace/.dsh/node_modules/@swai`);
+    this.ensureDir(`${runtimeDir}/node_modules/@swai`);
+    for (let i = 0; i < jevPkgDirs.length; i++) {
+      const d = jevPkgDirs[i];
+      this.ensureDir(d);
+      this.ensureDir(`${d}/lib`);
+      this.ensureDir(`${d}/locale`);
+    }
+    try {
+      const jevPkgJson = '{\n' +
+        '  "name": "@swai/dsh-jev",\n' +
+        '  "version": "1.0.0",\n' +
+        '  "description": "Volcengine Ark System One multimodal UI fast decision engine",\n' +
+        '  "type": "module",\n' +
+        '  "main": "lib/index.js",\n' +
+        '  "exports": {\n' +
+        '    ".": "./lib/index.js",\n' +
+        '    "./client": "./lib/client.js",\n' +
+        '    "./package.json": "./package.json",\n' +
+        '    "./locale/*.json": "./locale/*.json"\n' +
+        '  },\n' +
+        '  "dsh": {\n' +
+        '    "client": {\n' +
+        '      "inject": [\n' +
+        '        "@deepseek-ai/dsh-client-locale",\n' +
+        '        "@deepseek-ai/dsh-client-ui-settings",\n' +
+        '        "@deepseek-ai/dsh-client-ui-plugin-manager",\n' +
+        '        "@deepseek-ai/dsh-api-remotes"\n' +
+        '      ],\n' +
+        '      "platform": "web"\n' +
+        '    }\n' +
+        '  }\n' +
+        '}\n';
+      const jevLocaleZh = '{\n' +
+        '  "meta": {\n' +
+        '    "title": "Jev 快速决策",\n' +
+        '    "description": "火山方舟 System One 多模态（文本 + 截图）UI 自动化加速，与主模型并行协同。"\n' +
+        '  }\n' +
+        '}\n';
+      const jevIndexJs = `export { name, inject, Config, apply } from 'file://${runtimeDir}/bridge/swai-jev.mjs';\n`;
+      const writeText = (p: string, txt: string): void => {
+        const f = fs.openSync(p, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        try {
+          fs.writeSync(f.fd, txt);
+        } finally {
+          fs.closeSync(f);
+        }
+      };
+      for (let i = 0; i < jevPkgDirs.length; i++) {
+        const d = jevPkgDirs[i];
+        writeText(`${d}/package.json`, jevPkgJson);
+        writeText(`${d}/lib/index.js`, jevIndexJs);
+        writeText(`${d}/locale/zh.json`, jevLocaleZh);
+      }
+    } catch (_jevPkgErr) {
+      // ignore
+    }
     // Always keep bridge scripts in sync with latest rawfiles (with dual swai & piha support)
     const bridgeSyncList: [string, string][] = [
       ['dsh_bridge/bridge-client.mjs', `${runtimeDir}/bridge/bridge-client.mjs`],
@@ -326,6 +391,9 @@ export class AgentWorkspace {
       ['dsh_bridge/swai-sharp.mjs', `${runtimeDir}/bridge/swai-sharp.mjs`],
       ['dsh_bridge/swai-tools.mjs', `${runtimeDir}/bridge/swai-tools.mjs`],
       ['dsh_bridge/swai-tools.mjs', `${runtimeDir}/bridge/piha-tools.mjs`],
+      ['dsh_bridge/swai-jev.mjs', `${runtimeDir}/bridge/swai-jev.mjs`],
+      ['dsh_bridge/swai-jev-client.js', `${runtimeDir}/node_modules/@swai/dsh-jev/lib/client.js`],
+      ['dsh_bridge/swai-jev-client.js', `${this.context.filesDir}/workspace/.dsh/node_modules/@swai/dsh-jev/lib/client.js`],
       ['dsh_bridge/swai-host.patch.json', `${runtimeDir}/bridge/swai-host.patch.json`],
       ['dsh_bridge/swai-host.patch.json', `${runtimeDir}/bridge/piha-host.patch.json`],
       ['dsh_bridge/cdp-driver.mjs', `${runtimeDir}/bridge/cdp-driver.mjs`],

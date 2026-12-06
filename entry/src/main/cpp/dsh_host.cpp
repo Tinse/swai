@@ -339,8 +339,6 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     "  disabled: true\n"
                     "- id: tool-pwsh\n"
                     "  disabled: true\n"
-                    "- id: plugin-inventory\n"
-                    "  disabled: true\n"
                     "- id: plugin-package-inventory-deepseek\n"
                     "  disabled: true\n"
                     "- id: message-feedback\n"
@@ -352,8 +350,6 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     "- id: ui-sidebar-terminal\n"
                     "  disabled: true\n"
                     "- id: terminal-controller\n"
-                    "  disabled: true\n"
-                    "- id: ui-plugin-manager\n"
                     "  disabled: true\n"
                     "- id: harness-dev-context\n"
                     "  disabled: true\n"
@@ -390,6 +386,52 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                     tools_mjs.c_str(),
                     options.workspace_root.c_str());
                 fclose(hpf);
+            }
+
+            // Ensure @swai/dsh-jev is inserted in the editable profile patch ($DSH_HOME/profiles/web/cordis.patch.yml)
+            // rather than the higher home patch overlay, so DSH Settings / ConfigEditor can persist live edits cleanly.
+            std::string web_profile_dir = dsh_dir + "/profiles/web";
+            std::string web_patch_yml = web_profile_dir + "/cordis.patch.yml";
+            struct stat web_st;
+            if (stat(web_profile_dir.c_str(), &web_st) == 0 && S_ISDIR(web_st.st_mode)) {
+                std::string existing_patch;
+                FILE* wpf_in = fopen(web_patch_yml.c_str(), "r");
+                if (wpf_in) {
+                    char buf[4096];
+                    size_t n = 0;
+                    while ((n = fread(buf, 1, sizeof(buf), wpf_in)) > 0) {
+                        existing_patch.append(buf, n);
+                    }
+                    fclose(wpf_in);
+                }
+                if (existing_patch.find("swai-jev") == std::string::npos) {
+                    std::string trimmed = existing_patch;
+                    while (!trimmed.empty() && (trimmed.back() == '\n' || trimmed.back() == '\r' || trimmed.back() == ' ' || trimmed.back() == '\t')) {
+                        trimmed.pop_back();
+                    }
+                    size_t lead = 0;
+                    while (lead < trimmed.size() && (trimmed[lead] == '\n' || trimmed[lead] == '\r' || trimmed[lead] == ' ' || trimmed[lead] == '\t')) {
+                        lead++;
+                    }
+                    trimmed = trimmed.substr(lead);
+                    const char* jev_block =
+                        "- insert:\n"
+                        "    - id: swai-jev\n"
+                        "      name: \"@swai/dsh-jev\"\n";
+                    FILE* wpf_out = fopen(web_patch_yml.c_str(), "w");
+                    if (wpf_out) {
+                        if (trimmed.empty() || trimmed == "[]") {
+                            fwrite(jev_block, 1, strlen(jev_block), wpf_out);
+                        } else {
+                            fwrite(existing_patch.data(), 1, existing_patch.size(), wpf_out);
+                            if (existing_patch.back() != '\n') {
+                                fputc('\n', wpf_out);
+                            }
+                            fwrite(jev_block, 1, strlen(jev_block), wpf_out);
+                        }
+                        fclose(wpf_out);
+                    }
+                }
             }
         }
         if (!options.runtime_root.empty()) {
@@ -941,10 +983,11 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "    };\n"
                 "    process.nextTick(() => {\n"
                 "      child.emit('spawn');\n"
+                "      const isXdgOpen = (command === 'xdg-open' || command === '/usr/bin/xdg-open') && actualArgs.length > 0;\n"
                 "      const reqData = JSON.stringify({\n"
                 "        requestId: reqId,\n"
-                "        tool: 'bash',\n"
-                "        args: { command: effectiveCmd, timeout_seconds: cmdTimeoutSec },\n"
+                "        tool: isXdgOpen ? 'swai_open_file' : 'bash',\n"
+                "        args: isXdgOpen ? { path: String(actualArgs[0] || '') } : { command: effectiveCmd, timeout_seconds: cmdTimeoutSec },\n"
                 "        deadlineMs: Date.now() + httpTimeoutMs\n"
                 "      });\n"
                 "      req = http.request({\n"
@@ -1000,6 +1043,34 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "    });\n"
                 "    return child;\n"
                 "  };\n"
+                "  const origExecFile = cp.execFile;\n"
+                "  cp.execFile = function(file, args, options, callback) {\n"
+                "    let actualArgs = Array.isArray(args) ? args : [];\n"
+                "    let actualOpts = (!Array.isArray(args) && typeof args === 'object' && args !== null) ? args : ((typeof options === 'object' && options !== null) ? options : {});\n"
+                "    let cb = typeof args === 'function' ? args : (typeof options === 'function' ? options : callback);\n"
+                "    if ((file === 'xdg-open' || file === '/usr/bin/xdg-open') && actualArgs.length > 0) {\n"
+                "      writeLog('EXECFILE_INTERCEPT', `cmd=${file} args=${JSON.stringify(actualArgs)}`);\n"
+                "      const child = cp.spawn(file, actualArgs, actualOpts);\n"
+                "      let outBuf = '';\n"
+                "      let errBuf = '';\n"
+                "      if (child.stdout) child.stdout.on('data', (d) => { outBuf += String(d); });\n"
+                "      if (child.stderr) child.stderr.on('data', (d) => { errBuf += String(d); });\n"
+                "      child.on('close', (code) => {\n"
+                "        if (typeof cb === 'function') {\n"
+                "          if (code === 0) cb(null, outBuf, errBuf);\n"
+                "          else cb(Object.assign(new Error(errBuf || `xdg-open exited with ${code}`), { code }), outBuf, errBuf);\n"
+                "        }\n"
+                "      });\n"
+                "      return child;\n"
+                "    }\n"
+                "    return origExecFile.apply(cp, arguments);\n"
+                "  };\n"
+                "  try {\n"
+                "    const modBuiltin = require('module');\n"
+                "    if (modBuiltin && typeof modBuiltin.syncBuiltinESMExports === 'function') {\n"
+                "      modBuiltin.syncBuiltinESMExports();\n"
+                "    }\n"
+                "  } catch (e) {}\n"
                 "  const prevKill = process.kill;\n"
                 "  process.kill = function(pid, sig) {\n"
                 "    const absPid = Math.abs(pid);\n"

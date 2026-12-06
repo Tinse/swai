@@ -5,7 +5,7 @@
  * Usage:
  *   node tools/build_dsh_runtime.mjs [version]
  *
- * Defaults to version 0.2.3-alpha.2.
+ * Defaults to version 0.2.3-alpha.4.
  * Strips dev-only artifacts (*.map, *.d.ts, src/, docs/) and non-ARM64-Linux
  * native prebuilds so the embedded OpenHarmony rawfile stays compact.
  *
@@ -23,7 +23,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const BRIDGE_SRC_DIR = path.join(REPO_ROOT, 'entry/src/main/resources/rawfile/dsh_bridge');
 const OUT_ZIP = path.join(REPO_ROOT, 'entry/src/main/resources/rawfile/dsh-runtime.zip');
 
-const dshVersion = process.argv[2] || '0.2.3-alpha.2';
+const dshVersion = process.argv[2] || '0.2.3-alpha.4';
 
 function rmRf(target) {
   fs.rmSync(target, { recursive: true, force: true });
@@ -169,7 +169,6 @@ const MOBILE_TRIM_DISABLED_IDS = [
   'ui-open-in-app',
   'pwsh-sandbox',
   'tool-pwsh',
-  'plugin-inventory',
   'plugin-package-inventory-deepseek',
   'message-feedback',
   'ui-message-feedback',
@@ -177,7 +176,6 @@ const MOBILE_TRIM_DISABLED_IDS = [
   'ui-shortcuts',
   'ui-sidebar-terminal',
   'terminal-controller',
-  'ui-plugin-manager',
   'harness-dev-context',
   'ui-cordis',
   'session-log-download',

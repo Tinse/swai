@@ -158,6 +158,11 @@ struct Index {
   @State private isAboutOpen: boolean = false;
   @StorageProp('appUpdateShowBadge') appUpdateShowBadge: boolean = false;
   @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0;
+  @StorageLink('swaiFileViewerPath') fileViewerPath: string = '';
+  @StorageLink('swaiFileViewerSeq') @Watch('onFileViewerTrigger') fileViewerSeq: number = 0;
+  @State private isFileViewerOpen: boolean = false;
+  @State private fileViewerContent: string = '';
+  @State private fileViewerDirty: boolean = false;
   private waitingForSettingsReturn: boolean = false;
   private lastAutoRecheckMs: number = 0;
   private removeDebugStateListener?: () => void = undefined;
@@ -834,6 +839,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.isFileViewerOpen) {
+      this.isFileViewerOpen = false;
+      return true;
+    }
     if (this.isAboutOpen) {
       this.isAboutOpen = false;
       return true;
@@ -856,6 +865,47 @@ struct Index {
   onAppForegroundTick(): void {
     this.triggerForegroundRecheckIfNeeded();
     this.ensureDshWebviewHealthy('foreground');
+  }
+
+  onFileViewerTrigger(): void {
+    const p = (this.fileViewerPath || '').trim();
+    if (!p) {
+      return;
+    }
+    try {
+      this.fileViewerContent = fs.readTextSync(p);
+      this.fileViewerDirty = false;
+      this.isFileViewerOpen = true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      promptAction.showToast({ message: `无法读取文件: ${msg}`, duration: 2000 });
+    }
+  }
+
+  private getFileViewerBasename(): string {
+    const p = this.fileViewerPath || '';
+    const idx = p.lastIndexOf('/');
+    return idx >= 0 ? p.slice(idx + 1) : (p || '配置文件');
+  }
+
+  private saveFileViewerContent(): void {
+    const p = (this.fileViewerPath || '').trim();
+    if (!p) {
+      return;
+    }
+    try {
+      const f = fs.openSync(p, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(f.fd, this.fileViewerContent);
+      } finally {
+        fs.closeSync(f);
+      }
+      this.fileViewerDirty = false;
+      promptAction.showToast({ message: '已保存配置文件', duration: 1500 });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      promptAction.showToast({ message: `保存失败: ${msg}`, duration: 2000 });
+    }
   }
 
   aboutToDisappear(): void {
@@ -4916,6 +4966,96 @@ struct Index {
           this.isAboutOpen = false;
         }
       })
+
+      // 7. Native In-App Config / Text File Viewer & Editor (for DSH "打开配置文件" / xdg-open)
+      if (this.isFileViewerOpen) {
+        Column() {
+          // Unified 48vp Header
+          Row({ space: 10 }) {
+            Button({ type: ButtonType.Circle }) {
+              Text('‹')
+                .fontSize(22)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#1C1C1E')
+                .offset({ y: -1 })
+            }
+            .width(34)
+            .height(34)
+            .backgroundColor('#F2F2F7')
+            .onClick(() => {
+              this.isFileViewerOpen = false;
+            })
+
+            Text(this.getFileViewerBasename())
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#1C1C1E')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+
+            Button('复制')
+              .height(32)
+              .fontSize(13)
+              .fontColor('#1C1C1E')
+              .backgroundColor('#F2F2F7')
+              .borderRadius(16)
+              .padding({ left: 12, right: 12 })
+              .onClick(() => {
+                this.swaiWebBridge.copyToClipboard(this.fileViewerContent);
+              })
+
+            Button(this.fileViewerDirty ? '保存 *' : '保存')
+              .height(32)
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .backgroundColor(this.fileViewerDirty ? '#0A59F7' : '#1C1C1E')
+              .borderRadius(16)
+              .padding({ left: 14, right: 14 })
+              .onClick(() => {
+                this.saveFileViewerContent();
+              })
+          }
+          .width('100%')
+          .height(48)
+          .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
+          .backgroundColor('#FFFFFF')
+
+          // Path bar
+          Text(this.fileViewerPath)
+            .width('100%')
+            .fontSize(11)
+            .fontColor('#6E6E73')
+            .padding({ left: 16, right: 16, top: 6, bottom: 8 })
+            .backgroundColor('#F7F8FA')
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          Divider().color('#E5E5EA').strokeWidth(0.5)
+
+          // Editable monospace YAML/text content
+          TextArea({ text: this.fileViewerContent, placeholder: '空文件' })
+            .width('100%')
+            .layoutWeight(1)
+            .fontSize(13)
+            .fontColor('#1C1C1E')
+            .backgroundColor('#FFFFFF')
+            .borderRadius(0)
+            .padding({ left: 14, right: 14, top: 12, bottom: 24 })
+            .onChange((val: string) => {
+              if (val !== this.fileViewerContent) {
+                this.fileViewerContent = val;
+                this.fileViewerDirty = true;
+              }
+            })
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#FFFFFF')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .zIndex(920)
+      }
 
       if (this.previewImageUrl.length > 0) {
         Column() {

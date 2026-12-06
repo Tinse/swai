@@ -13,6 +13,7 @@ import { DshImageProcessor } from './DshImageProcessor';
 import { ThinkingCapsuleManager } from '../../window/ThinkingCapsuleManager';
 import { ToolCall, ToolResult } from '../types';
 import hilog from '@ohos.hilog';
+import fs from '@ohos.file.fs';
 
 export type ToolBridgeListener = (tool: string, action: string, status: 'started' | 'completed' | 'failed') => void;
 
@@ -129,6 +130,57 @@ export class DshToolBridge {
         error: '',
         exitCode: 0
       });
+      return;
+    }
+
+    // Native in-app file viewer for DSH desktop opener calls (e.g. xdg-open on cordis.patch.yml)
+    if (toolName === 'swai_open_file') {
+      let targetPath = '';
+      try {
+        const parsed = JSON.parse(claim.argsJson || '{}') as Record<string, Object>;
+        targetPath = String(parsed['path'] || '').trim();
+      } catch (_) {}
+      if (!targetPath) {
+        dshHostFinishNative({
+          requestId: reqId,
+          success: false,
+          output: '',
+          error: 'Missing file path',
+          exitCode: 1
+        });
+        return;
+      }
+      try {
+        const st = fs.statSync(targetPath);
+        if (!st || !st.isFile()) {
+          dshHostFinishNative({
+            requestId: reqId,
+            success: false,
+            output: '',
+            error: `Not a regular file: ${targetPath}`,
+            exitCode: 1
+          });
+          return;
+        }
+        AppStorage.setOrCreate<string>('swaiFileViewerPath', targetPath);
+        AppStorage.setOrCreate<number>('swaiFileViewerSeq', Date.now());
+        dshHostFinishNative({
+          requestId: reqId,
+          success: true,
+          output: `Opened ${targetPath}`,
+          error: '',
+          exitCode: 0
+        });
+      } catch (e) {
+        const errMsg = e instanceof Error ? e.message : String(e);
+        dshHostFinishNative({
+          requestId: reqId,
+          success: false,
+          output: '',
+          error: `Cannot open file: ${errMsg}`,
+          exitCode: 1
+        });
+      }
       return;
     }
 

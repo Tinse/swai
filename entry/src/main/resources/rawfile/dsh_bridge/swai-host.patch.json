@@ -1,7 +1,8 @@
 [
   {
     "insert": [
-      { "id": "swai-tools", "name": "./swai-tools.mjs" }
+      { "id": "swai-tools", "name": "./swai-tools.mjs" },
+      { "id": "swai-jev", "name": "./swai-jev.mjs" }
     ]
   }
 ]

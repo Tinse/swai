@@ -256,6 +256,20 @@ const WECHAT_THEMES = [
 ];
 
 export function apply(ctx) {
+  // Wire DSH Settings "打开配置文件" to Swai's native in-app file viewer/editor on HarmonyOS
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['settingsController'], (scoped) => {
+      if (scoped.settingsController) {
+        scoped.settingsController.openTextFile = async (filePath, signal) => {
+          const res = await dispatchSwaiTool('swai_open_file', { path: String(filePath || '') }, 10000, { signal });
+          if (!res || !res.ok) {
+            throw new Error((res && res.error) || 'Failed to open file in Swai viewer');
+          }
+        };
+      }
+    });
+  }
+
   // Inject system prompt guidance so DSH uses mobile-native tools efficiently
   if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
     ctx.systemPrompt.section({
