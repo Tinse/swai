@@ -153,7 +153,7 @@ function parseScreenSize(treeText, ocrText) {
 }
 
 /**
- * Extract interactive @ref elements from UiTool dump_tree text output.
+ * Extract interactive @ref elements (with exact center=(x,y) coordinates) from UiTool dump_tree text output.
  */
 function parseUiCandidates(treeText, maxItems = 28) {
   const candidates = [];
@@ -167,8 +167,11 @@ function parseUiCandidates(treeText, maxItems = 28) {
     const ref = refMatch[1];
     if (seen.has(ref)) continue;
     seen.add(ref);
+    const centerMatch = /center=\((\d+),(\d+)\)/.exec(line);
+    const x = centerMatch ? Number(centerMatch[1]) : null;
+    const y = centerMatch ? Number(centerMatch[2]) : null;
     const desc = line.length > 120 ? `${line.slice(0, 117)}...` : line;
-    candidates.push({ ref, desc });
+    candidates.push({ ref, x, y, desc });
     if (candidates.length >= maxItems) {
       break;
     }
@@ -514,6 +517,9 @@ export function apply(ctx, rawConfig) {
         for (const c of candidates) {
           if (!blockedActions.has(c.ref)) {
             criteria[c.ref] = `点击该界面元素: ${c.desc}`;
+            if (typeof c.x === 'number' && typeof c.y === 'number') {
+              coordActions.set(c.ref, { x: c.x, y: c.y, label: c.ref });
+            }
           }
         }
         if (ocrCandidates.length > 0) {
@@ -540,8 +546,8 @@ export function apply(ctx, rawConfig) {
         criteria.scroll_down = '目标元素尚未出现在当前视野，向下滑动查看更多内容';
         criteria.scroll_up = '向上滑动返回上方内容';
         criteria.back = '需要返回上一级页面或关闭当前浮层';
-        criteria.wait = '页面正在加载或倒计时中，短暂等待 1 秒后再观察';
-        criteria.handoff = '当前情况复杂、模糊、需要输入额外未知信息或需要主模型慢思考接管';
+        criteria.wait = '仅当屏幕完全空白、加载转圈或明确显示广告倒计时秒数时才等待；只要目标按钮已可见就必须直接点击，不要选 wait';
+        criteria.handoff = '仅当所有候选项（控件、OCR文字、关闭热区）都完全不包含目标且无法通过滑动/返回推进时才交回主模型';
 
         const buildStateText = () => [
           `[当前子目标]: ${goal}`,
@@ -634,7 +640,8 @@ export function apply(ctx, rawConfig) {
           screenFilePath ? `[Latest Screenshot File]: ${screenFilePath}` : ''
         ].filter(Boolean).join('\n\n');
 
-        if (doneProb >= minConf) {
+        const doneThreshold = step === 1 ? Math.max(0.85, minConf) : minConf;
+        if (doneProb >= doneThreshold) {
           if (screenFilePath) fsp.unlink(screenFilePath).catch(() => {});
           stepLogs.push(`Step ${step}: goal_done (p=${doneProb.toFixed(2)}, multimodal=${screenDataUrl ? 'yes' : 'no'})`);
           return {
@@ -669,14 +676,17 @@ export function apply(ctx, rawConfig) {
           event: { type: 'tool_start', toolName: 'ui_auto', summary: `Jev 第${step}步: ${next.choice}` }
         }, 1500).catch(() => {});
 
-        // Execute selected action via existing UiTool primitives
+        // Execute selected action via fast direct click_point (avoids 3.5s redundant dumpLayout & @ref index shift!)
         lastChosenAction = next.choice;
+        const actStart = Date.now();
         let actRes;
-        if (/^@e?\d+$/.test(next.choice)) {
-          actRes = await dispatchSwaiTool('ui', { action: 'find_and_click', ref: next.choice }, 15000, { signal });
-        } else if (coordActions.has(next.choice)) {
+        let actDetail = next.choice;
+        if (coordActions.has(next.choice)) {
           const pt = coordActions.get(next.choice);
-          actRes = await dispatchSwaiTool('ui', { action: 'click_point', x: pt.x, y: pt.y }, 15000, { signal });
+          actDetail = `${next.choice}@(${pt.x},${pt.y})`;
+          actRes = await dispatchSwaiTool('ui', { action: 'click_point', x: pt.x, y: pt.y }, 10000, { signal });
+        } else if (/^@e?\d+$/.test(next.choice)) {
+          actRes = await dispatchSwaiTool('ui', { action: 'find_and_click', ref: next.choice }, 15000, { signal });
         } else if (next.choice === 'type_text' && inputText) {
           actRes = await dispatchSwaiTool('ui', { action: 'input_text', text: inputText, auto_send: autoSend }, 15000, { signal });
           if (actRes?.ok) {
@@ -696,6 +706,7 @@ export function apply(ctx, rawConfig) {
             text: `[ui_auto] Unrecognized choice "${next.choice}" at step ${step}; handing back.\nSteps:\n${stepLogs.join('\n')}`
           };
         }
+        console.error(`[swai-jev] step ${step} EXEC ${actDetail}: ok=${Boolean(actRes?.ok)} (${Date.now() - actStart}ms)`);
 
         stepLogs.push(`Step ${step}: ${next.choice} (conf=${next.confidence.toFixed(2)}, multimodal=${screenDataUrl ? 'yes' : 'no'}, ok=${Boolean(actRes?.ok)})`);
         if (!actRes?.ok) {
