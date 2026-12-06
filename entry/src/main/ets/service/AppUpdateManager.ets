@@ -27,8 +27,9 @@ const KEY_SKIPPED_VERSION: string = 'skipped_version';
 const KEY_CACHED_LATEST_JSON: string = 'cached_latest_json';
 const KEY_CACHED_RELEASES_JSON: string = 'cached_releases_json';
 
-const AUTO_CHECK_INTERVAL_MS: number = 24 * 60 * 60 * 1000; // 24 hours
+const AUTO_CHECK_INTERVAL_MS: number = 30 * 60 * 1000; // 30 minutes
 const RELEASES_CACHE_TTL_MS: number = 10 * 60 * 1000; // 10 minutes
+const WEBSITE_VERSION_JSON_URL: string = 'https://shuwei-ai.github.io/swai/version.json';
 
 export const SWAI_REPO_URL: string = 'https://github.com/shuwei-ai/swai';
 export const SWAI_RELEASES_URL: string = 'https://github.com/shuwei-ai/swai/releases';
@@ -539,7 +540,7 @@ export class AppUpdateManager {
    */
   async checkForUpdates(force: boolean = false): Promise<boolean> {
     if (!force && this.lastCheckedAt > 0 && (Date.now() - this.lastCheckedAt) < AUTO_CHECK_INTERVAL_MS) {
-      hilog.info(DOMAIN, TAG, 'Skipping auto update check (within 24h cooldown)');
+      hilog.info(DOMAIN, TAG, 'Skipping auto update check (within 30m cooldown)');
       return this.hasUpdateAvailable();
     }
 
@@ -552,6 +553,28 @@ export class AppUpdateManager {
       this.status = 'checking';
       this.lastError = '';
       this.syncAppStorage();
+
+      // For silent auto-checks, probe lightweight website version.json first to avoid GitHub API rate limits.
+      if (!force) {
+        const siteRes = await this.httpGetJson(WEBSITE_VERSION_JSON_URL);
+        if (siteRes.ok) {
+          try {
+            const siteObj = JSON.parse(siteRes.body) as Record<string, Object>;
+            const siteVer = normalizeVersion(String(siteObj['version'] || ''));
+            if (siteVer.length > 0 && compareVersions(siteVer, this.currentVersion) <= 0) {
+              this.lastCheckedAt = Date.now();
+              this.status = 'up_to_date';
+              this.lastError = '';
+              hilog.info(DOMAIN, TAG, 'Website version.json up-to-date: current=%{public}s site=%{public}s', this.currentVersion, siteVer);
+              this.syncAppStorage();
+              await this.persistState();
+              return false;
+            }
+          } catch (_siteParseErr) {
+            // Fall through to GitHub Releases API
+          }
+        }
+      }
 
       let res = await this.httpGetJson(GITHUB_LATEST_API);
       let parsedRelease: AppReleaseInfo | null = null;

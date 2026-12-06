@@ -156,7 +156,7 @@ struct Index {
   @State private uidInfo: string = '';
   @State private isDebugGuideOpen: boolean = false;
   @State private isAboutOpen: boolean = false;
-  @StorageProp('appUpdateShowBadge') appUpdateShowBadge: boolean = false;
+  @StorageProp('appUpdateShowBadge') @Watch('syncSettingsUpdateBadge') appUpdateShowBadge: boolean = false;
   @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0;
   @StorageLink('swaiFileViewerPath') fileViewerPath: string = '';
   @StorageLink('swaiFileViewerSeq') @Watch('onFileViewerTrigger') fileViewerSeq: number = 0;
@@ -610,16 +610,41 @@ struct Index {
     }
     const script = `
       (function() {
+        var SHOW_BADGE_INIT = ${this.appUpdateShowBadge ? 'true' : 'false'};
         if (window.__swaiHeaderSettingsMounted) {
+          if (typeof window.__swaiSetUpdateBadge === 'function') {
+            window.__swaiSetUpdateBadge(SHOW_BADGE_INIT);
+          }
           if (typeof window.__swaiEnsureSettingsBtn === 'function') {
             window.__swaiEnsureSettingsBtn();
           }
           return;
         }
         window.__swaiHeaderSettingsMounted = true;
+        window.__swaiHasUpdateBadge = SHOW_BADGE_INIT;
 
         var BTN_ATTR = 'data-swai-settings-btn';
+        var DOT_ATTR = 'data-swai-update-dot';
         var GEAR_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+        var DOT_HTML = '<span ' + DOT_ATTR + '="1" style="position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:9999px;background:#FF3B30;box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base,#ffffff);pointer-events:none;display:' + (SHOW_BADGE_INIT ? 'block' : 'none') + ';"></span>';
+
+        function applyBadgeToBtn(btn, show) {
+          if (!btn) return;
+          var dot = btn.querySelector('[' + DOT_ATTR + '="1"]');
+          if (dot) {
+            dot.style.display = show ? 'block' : 'none';
+          }
+          btn.setAttribute('aria-label', show ? 'Swai 设置（有新版本可用）' : 'Swai 设置');
+          btn.title = show ? 'Swai 设置（有新版本可用）' : 'Swai 设置';
+        }
+
+        window.__swaiSetUpdateBadge = function(show) {
+          window.__swaiHasUpdateBadge = !!show;
+          var btns = document.querySelectorAll('[' + BTN_ATTR + '="1"]');
+          for (var k = 0; k < btns.length; k++) {
+            applyBadgeToBtn(btns[k], window.__swaiHasUpdateBadge);
+          }
+        };
 
         function createSettingsBtn(refBtn) {
           var btn = document.createElement('button');
@@ -643,7 +668,8 @@ struct Index {
           btn.style.justifyContent = 'center';
           btn.style.flexShrink = '0';
           btn.style.position = 'relative';
-          btn.innerHTML = GEAR_SVG;
+          btn.innerHTML = GEAR_SVG + DOT_HTML;
+          applyBadgeToBtn(btn, !!window.__swaiHasUpdateBadge);
           btn.addEventListener('click', function(e) {
             e.preventDefault();
             e.stopPropagation();
@@ -702,6 +728,7 @@ struct Index {
           if (existing.parentElement !== corner || corner.firstElementChild !== existing) {
             corner.insertBefore(existing, corner.firstChild);
           }
+          applyBadgeToBtn(existing, !!window.__swaiHasUpdateBadge);
         }
 
         window.__swaiEnsureSettingsBtn = ensureSettingsBtn;
@@ -865,6 +892,19 @@ struct Index {
   onAppForegroundTick(): void {
     this.triggerForegroundRecheckIfNeeded();
     this.ensureDshWebviewHealthy('foreground');
+    AppUpdateManager.getInstance().checkForUpdates(false).catch(() => {});
+  }
+
+  syncSettingsUpdateBadge(): void {
+    if (!this.dshWebAttached) {
+      return;
+    }
+    const show = this.appUpdateShowBadge ? 'true' : 'false';
+    try {
+      this.dshWebviewController.runJavaScript(
+        `if (typeof window.__swaiSetUpdateBadge === 'function') { window.__swaiSetUpdateBadge(${show}); }`
+      ).catch(() => {});
+    } catch (_e) {}
   }
 
   onFileViewerTrigger(): void {
