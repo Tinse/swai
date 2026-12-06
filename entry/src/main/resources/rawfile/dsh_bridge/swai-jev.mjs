@@ -383,7 +383,7 @@ export function apply(ctx, rawConfig) {
   if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
     ctx.systemPrompt.section({
       name: 'tool:swai-jev-fast-ui-routing',
-      order: 390,
+      order: 450,
       text: () => {
         const cfg = resolveRuntimeConfig(rawConfig);
         if (!cfg.enabled || !cfg.apiKey) {

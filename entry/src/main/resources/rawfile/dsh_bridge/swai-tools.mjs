@@ -291,7 +291,7 @@ export function apply(ctx) {
   // 1. UI Automation Tool (`ui`)
   ctx.tools.register(defineTool({
     name: 'ui',
-    description: 'High-level native HarmonyOS UI automation tool backed by uitest/uinput, CoreVision OCR, and in-process overlay management. Launches apps (supporting split screen), dumps visible element layout tree with auto-calculated coordinates, clicks by ref/text/id/anchor, types Chinese/UTF-8 text, and executes multi-step sequences.',
+    description: 'High-level native HarmonyOS UI automation tool backed by uitest/uinput, CoreVision OCR, and in-process overlay management. Launches apps (supporting split screen), dumps visible element layout tree with auto-calculated coordinates, clicks by ref/text/id/anchor, types Chinese/UTF-8 text, and executes multi-step sequences. NOTE: When `ui_auto` (Jev) is enabled in the system prompt, use `ui(action="launch_app")` to open an app and then delegate routine multi-step tapping/navigation/popup-dismissal to `ui_auto` FIRST; only fall back to manual `ui` actions when `ui_auto` returns `handoff` or `low_confidence`.',
     parameters: {
       action: {
         type: 'string',
@@ -421,7 +421,7 @@ export function apply(ctx) {
   // 4. Native Hardware Screen Capture Tool (`capture_screen`)
   ctx.tools.register(defineTool({
     name: 'capture_screen',
-    description: 'Captures the current HarmonyOS device screen natively using `snapshot_display` / `uitest screenCap` into the workspace and attaches the image for visual inspection when the active model supports image input.',
+    description: 'Captures the current HarmonyOS device screen natively using `snapshot_display` / `uitest screenCap` into the workspace and attaches the image for visual inspection when the active model supports image input. NOTE: When `ui_auto` / `jev_decide` (Jev) is enabled, prefer `ui_auto` or `jev_decide` FIRST for UI navigation and state checks (they already capture live screenshots internally) instead of calling `capture_screen` on every turn.',
     parameters: {
       output_path: {
         type: 'string',
