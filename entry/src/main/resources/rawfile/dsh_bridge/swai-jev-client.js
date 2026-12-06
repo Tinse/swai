@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
       const [apiKeyDraft, setApiKeyDraft] = React.useState('');
       const [modelDraft, setModelDraft] = React.useState(val.model || 'doubao-seed-2-1-lite-260915');
       const [baseUrlDraft, setBaseUrlDraft] = React.useState(val.baseUrl || 'https://ark.cn-beijing.volces.com/api/v1/systemone');
-      const [minConfDraft, setMinConfDraft] = React.useState(String(val.minConfidence ?? 0.6));
+      const [minConfDraft, setMinConfDraft] = React.useState(String(val.minConfidence ?? 0.75));
       const [maxStepsDraft, setMaxStepsDraft] = React.useState(String(val.maxSteps ?? 6));
       const [saving, setSaving] = React.useState(false);
       const [statusMsg, setStatusMsg] = React.useState('');
@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
           }
           const confNum = Number.parseFloat(minConfDraft);
           if (Number.isFinite(confNum)) {
-            ops.push({ op: 'set', path: ['minConfidence'], value: Math.max(0.4, Math.min(0.99, confNum)) });
+            ops.push({ op: 'set', path: ['minConfidence'], value: Math.max(0.7, Math.min(0.99, confNum)) });
           }
           const stepsNum = Number.parseInt(maxStepsDraft, 10);
           if (Number.isFinite(stepsNum)) {

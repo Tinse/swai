@@ -28,7 +28,7 @@ export const Config = z.object({
   model: z.string().default('doubao-seed-2-1-lite-260915').description('System One 决策模型 ID').volatile(),
   includeScreenshot: z.boolean().default(true).description('决策时附带当前屏幕截图（文本 + 图片多模态输入）').volatile(),
   imageDetail: z.union(['low', 'high']).default('low').description('截图视觉精细度（low 更快，high 适合密集小字）').volatile(),
-  minConfidence: z.number().min(0.4).max(0.99).default(0.6).description('自动执行最低置信度（低于此值退回主模型接管）').volatile(),
+  minConfidence: z.number().min(0.6).max(0.99).default(0.75).description('自动执行最低置信度（默认 0.75，低于此值不盲点并退回主模型）').volatile(),
   maxSteps: z.natural().min(1).max(15).default(6).description('单次 ui_auto 最多自动执行步数').volatile(),
   timeoutMs: z.natural().min(2000).max(30000).default(12000).description('单次 System One 请求超时 (ms)').volatile()
 });
@@ -135,6 +135,20 @@ async function captureScreenDataUrl(signal, keepFile = false) {
       fsp.unlink(targetPath).catch(() => {});
     }
   }
+}
+
+/**
+ * Extract foreground App bundle & Page from UiTool dump_tree header:
+ * "Screen: 1256x2760 | App: com.luna.hm.music | Page: MainPage | ..."
+ */
+function parseForegroundApp(treeText) {
+  const s = String(treeText || '');
+  const appM = /\bApp:\s*([^\s|]+)/.exec(s);
+  const pageM = /\bPage:\s*([^\s|]+)/.exec(s);
+  return {
+    app: appM ? appM[1].trim() : 'unknown',
+    page: pageM ? pageM[1].trim() : 'unknown'
+  };
 }
 
 /**
@@ -370,7 +384,7 @@ function resolveRuntimeConfig(rawConfig) {
     model: String(modelVal || 'doubao-seed-2-1-lite-260915').trim(),
     includeScreenshot: includeScreenshotVal !== false,
     imageDetail: imageDetailVal === 'high' ? 'high' : 'low',
-    minConfidence: typeof minConfidenceVal === 'number' ? minConfidenceVal : 0.6,
+    minConfidence: typeof minConfidenceVal === 'number' ? minConfidenceVal : 0.75,
     maxSteps: typeof maxStepsVal === 'number' ? maxStepsVal : 6,
     timeoutMs: typeof timeoutMsVal === 'number' ? timeoutMsVal : 12000
   };
@@ -406,10 +420,11 @@ export function apply(ctx, rawConfig) {
     description: 'PREFERRED fast System-1 multimodal (UI tree + live screenshot) UI automation loop powered by Jev / Volcengine System One. Use this instead of repeated `ui` + `capture_screen` turns to accomplish multi-step HarmonyOS screen sub-goals (navigating, tapping, dismissing popups, scrolling, typing). Automatically stops and hands back control with the latest UI tree if confidence is low or `handoff` is selected.',
     parameters: {
       goal: { type: 'string', required: true, description: 'Clear sub-goal to accomplish on screen (e.g. "关闭广告弹窗并点击搜索框")' },
+      bundle_name: { type: 'string', description: 'Optional target app bundle name (e.g. "com.luna.hm.music"). If current screen is Swai itself or another app, ui_auto will verify/launch this app first.' },
       input_text: { type: 'string', description: 'Optional text to enter once an input field is focused or selected' },
       auto_send: { type: 'boolean', description: 'Whether to submit/send after typing input_text' },
       max_steps: { type: 'number', description: 'Override max steps for this sub-goal (1-15)' },
-      min_confidence: { type: 'number', description: 'Override confidence threshold (0.4-0.99, default 0.6)' },
+      min_confidence: { type: 'number', description: 'Override confidence threshold (0.70-0.99, default 0.75; below 0.70 is clamped to prevent blind clicks)' },
       include_screenshot: { type: 'boolean', description: 'Whether to attach live screen capture for multimodal judgment (default true)' }
     },
     output: {
@@ -428,20 +443,29 @@ export function apply(ctx, rawConfig) {
         return { text: 'Error: goal is required for ui_auto.' };
       }
       const maxSteps = Math.max(1, Math.min(15, Number(args?.max_steps || config.maxSteps)));
-      const minConf = Math.max(0.4, Math.min(0.99, Number(args?.min_confidence || config.minConfidence)));
+      const minConf = Math.max(0.70, Math.min(0.99, Number(args?.min_confidence || config.minConfidence)));
+      const targetBundle = typeof args?.bundle_name === 'string' ? args.bundle_name.trim() : '';
       const useImage = args?.include_screenshot !== undefined ? Boolean(args.include_screenshot) : config.includeScreenshot;
       const inputText = typeof args?.input_text === 'string' ? args.input_text : '';
       const autoSend = Boolean(args?.auto_send);
       const signal = exec?.signal;
 
-      console.error(`[swai-jev] ui_auto start: goal="${goal.slice(0, 80)}" maxSteps=${maxSteps} minConf=${minConf} multimodal=${useImage} model=${config.model}`);
+      console.error(`[swai-jev] ui_auto start: goal="${goal.slice(0, 80)}" bundle=${targetBundle || 'none'} maxSteps=${maxSteps} minConf=${minConf} multimodal=${useImage} model=${config.model}`);
 
       const stepLogs = [];
       let lastTree = '';
+      let lastFg = { app: 'unknown', page: 'unknown' };
       let typedOnce = false;
       let prevScreenSig = '';
       let lastChosenAction = '';
+      let consecutiveSameAction = 0;
       const blockedActions = new Set();
+
+      if (targetBundle) {
+        const launchRes = await dispatchSwaiTool('ui', { action: 'launch_app', bundle_name: targetBundle }, 15000, { signal }).catch(() => null);
+        stepLogs.push(`Pre-step: launch_app(${targetBundle}) ok=${Boolean(launchRes?.ok)}`);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
 
       for (let step = 1; step <= maxSteps; step++) {
         if (signal?.aborted) {
@@ -459,6 +483,17 @@ export function apply(ctx, rawConfig) {
         const screenFilePath = screenCap?.filePath || null;
 
         lastTree = String(treeRes?.ok ? (treeRes.output || '') : '');
+        lastFg = parseForegroundApp(lastTree);
+
+        // Guardrail 1: NEVER blindly click inside Swai's own UI when automating another app!
+        if (lastFg.app === 'com.shuwei.shellbridge' && !/Swai|设置|调试/i.test(goal)) {
+          if (screenFilePath) fsp.unlink(screenFilePath).catch(() => {});
+          console.error(`[swai-jev] step ${step} ABORTED: Swai itself is in foreground (${lastFg.app}), refusing blind clicks`);
+          return {
+            text: `[ui_auto] STATUS: NOT_COMPLETED (WRONG_APP)\nForeground: App=${lastFg.app} | Page=${lastFg.page}\nReason: 当前前台仍是 Swai 自身界面，目标应用尚未打开。请先调用 ui(action="launch_app", bundle_name=...) 启动目标应用，或在调用 ui_auto 时传入 bundle_name。\nSteps:\n${stepLogs.join('\n')}`
+          };
+        }
+
         const candidates = parseUiCandidates(lastTree, 28);
         let ocrRan = false;
         let lastOcr = '';
@@ -480,11 +515,11 @@ export function apply(ctx, rawConfig) {
           ocrCandidates = parseOcrCandidates(lastOcr, lastTree, 15);
         }
 
-        // Anti-repeat guard: if the previous click did not change the screen at all, block repeating that exact choice
+        // Anti-repeat guard: block repeating the exact same action if screen didn't change OR repeated >=2 times consecutively
         const currScreenSig = `${lastTree.length}:${lastTree.slice(0, 320)}`;
-        if (step > 1 && lastChosenAction && lastChosenAction !== 'wait' && currScreenSig === prevScreenSig) {
+        if (step > 1 && lastChosenAction && lastChosenAction !== 'wait' && (currScreenSig === prevScreenSig || consecutiveSameAction >= 2)) {
           blockedActions.add(lastChosenAction);
-          stepLogs.push(`Note: 上一步点击 ${lastChosenAction} 后界面无变化，已屏蔽该项以避免死循环`);
+          stepLogs.push(`Note: 上一步动作 ${lastChosenAction} 未能推进界面，已屏蔽该项以避免重复误点`);
         } else if (step > 1 && currScreenSig !== prevScreenSig) {
           blockedActions.clear();
         }
@@ -643,14 +678,14 @@ export function apply(ctx, rawConfig) {
           if (screenFilePath) fsp.unlink(screenFilePath).catch(() => {});
           stepLogs.push(`Step ${step}: goal_done (p=${doneProb.toFixed(2)}, multimodal=${screenDataUrl ? 'yes' : 'no'})`);
           return {
-            text: `[ui_auto] Sub-goal achieved in ${step - 1} action(s) (doneProb=${doneProb.toFixed(2)}).\nSteps:\n${stepLogs.join('\n')}\n\n[Final UI Tree]:\n${lastTree.slice(0, 2500)}`
+            text: `[ui_auto] STATUS: COMPLETED (in ${step - 1} action(s), doneProb=${doneProb.toFixed(2)})\nForeground: App=${lastFg.app} | Page=${lastFg.page}\nSteps:\n${stepLogs.join('\n')}\n\n[Final UI Tree]:\n${lastTree.slice(0, 2500)}`
           };
         }
 
         if (next.choice === 'handoff') {
           stepLogs.push(`Step ${step}: handoff (conf=${next.confidence.toFixed(2)})`);
           return {
-            text: `[ui_auto] Handoff to main agent at step ${step} (conf=${next.confidence.toFixed(2)}).\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
+            text: `[ui_auto] STATUS: NOT_COMPLETED (HANDOFF at step ${step}, conf=${next.confidence.toFixed(2)})\nForeground: App=${lastFg.app} | Page=${lastFg.page}\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
           };
         }
 
@@ -662,7 +697,7 @@ export function apply(ctx, rawConfig) {
             .join(', ');
           stepLogs.push(`Step ${step}: low_confidence (${next.choice || 'none'} conf=${next.confidence.toFixed(2)} < ${minConf})`);
           return {
-            text: `[ui_auto] Low confidence at step ${step} (${topChoices || next.choice}); handing back to main agent with pre-captured context.\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
+            text: `[ui_auto] STATUS: NOT_COMPLETED (LOW_CONFIDENCE at step ${step}: ${topChoices || next.choice} < ${minConf}; refused blind click)\nForeground: App=${lastFg.app} | Page=${lastFg.page}\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
           };
         }
 
@@ -675,7 +710,12 @@ export function apply(ctx, rawConfig) {
         }, 1500).catch(() => {});
 
         // Execute selected action via fast direct click_point (avoids 3.5s redundant dumpLayout & @ref index shift!)
-        lastChosenAction = next.choice;
+        if (next.choice === lastChosenAction) {
+          consecutiveSameAction += 1;
+        } else {
+          lastChosenAction = next.choice;
+          consecutiveSameAction = 1;
+        }
         const actStart = Date.now();
         let actRes;
         let actDetail = next.choice;
@@ -718,7 +758,7 @@ export function apply(ctx, rawConfig) {
       }
 
       return {
-        text: `[ui_auto] Reached max_steps (${maxSteps}). Handing back to main agent to verify or continue.\nSteps:\n${stepLogs.join('\n')}\n\n[Latest UI Tree]:\n${lastTree.slice(0, 3000)}`
+        text: `[ui_auto] STATUS: NOT_COMPLETED (MAX_STEPS=${maxSteps} reached; goal NOT verified as completed)\nForeground: App=${lastFg.app} | Page=${lastFg.page}\nSteps:\n${stepLogs.join('\n')}\n\n[Latest UI Tree]:\n${lastTree.slice(0, 3000)}`
       };
     }
   }));
