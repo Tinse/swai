@@ -100,8 +100,9 @@ function findFallbackArkApiKey() {
 
 /**
  * Capture current HarmonyOS screen as a JPEG base64 Data URL for multimodal System One input.
+ * When keepFile is true, preserves the JPEG file and returns { dataUrl, filePath } so Tier-3 handoff can share it.
  */
-async function captureScreenDataUrl(signal) {
+async function captureScreenDataUrl(signal, keepFile = false) {
   const tempDir = path.join(os.tmpdir(), 'swai_jev_caps');
   await fsp.mkdir(tempDir, { recursive: true });
   const id = `${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -112,22 +113,27 @@ async function captureScreenDataUrl(signal) {
 
   const snapCmd = `rm -f ${escapedTarget} ${escapedTmp} && ((snapshot_display -f ${escapedTarget} >/dev/null 2>&1 && [ -s ${escapedTarget} ]) || (snapshot_display -f ${escapedTmp} >/dev/null 2>&1 && [ -s ${escapedTmp} ] && cp ${escapedTmp} ${escapedTarget})) && chmod 666 ${escapedTarget} 2>/dev/null; rm -f ${escapedTmp}; [ -s ${escapedTarget} ]`;
 
+  let ok = false;
   try {
     const res = await dispatchSwaiTool('bash', { command: snapCmd, timeout_seconds: 8 }, 10000, { signal });
     if (!res?.ok) {
-      return null;
+      return keepFile ? { dataUrl: null, filePath: null } : null;
     }
     const buf = await fsp.readFile(targetPath);
     if (!buf || buf.length === 0) {
-      return null;
+      return keepFile ? { dataUrl: null, filePath: null } : null;
     }
     const isPng = buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
     const mime = isPng ? 'image/png' : 'image/jpeg';
-    return `data:${mime};base64,${buf.toString('base64')}`;
+    const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    ok = true;
+    return keepFile ? { dataUrl, filePath: targetPath } : dataUrl;
   } catch (_) {
-    return null;
+    return keepFile ? { dataUrl: null, filePath: null } : null;
   } finally {
-    fsp.unlink(targetPath).catch(() => {});
+    if (!keepFile || !ok) {
+      fsp.unlink(targetPath).catch(() => {});
+    }
   }
 }
 
@@ -441,38 +447,40 @@ export function apply(ctx, rawConfig) {
           return { text: `[ui_auto] Aborted at step ${step}.\nSteps:\n${stepLogs.join('\n')}` };
         }
 
-        // Fast parallel capture: dump_tree + live screenshot (~1.2s total).
-        // Only invoke CoreVision OCR (with skip_dump=true to avoid redundant layout dump)
-        // when the native tree is sparse/partial or the goal targets ad/overlay/text buttons.
+        // Tier 1 (Fast Path): parallel dump_tree + live screenshot ONLY (~1.2s total, zero OCR overhead).
+        // OCR is escalated dynamically in Tier 2 ONLY when tree is empty/failed OR Jev's confidence is below threshold!
         const capStart = Date.now();
-        const [treeRes, screenDataUrl] = await Promise.all([
+        const [treeRes, screenCap] = await Promise.all([
           dispatchSwaiTool('ui', { action: 'dump_tree' }, 12000, { signal }),
-          useImage ? captureScreenDataUrl(signal) : Promise.resolve(null)
+          useImage ? captureScreenDataUrl(signal, true) : Promise.resolve({ dataUrl: null, filePath: null })
         ]);
+        const screenDataUrl = screenCap?.dataUrl || null;
+        const screenFilePath = screenCap?.filePath || null;
 
         lastTree = String(treeRes?.ok ? (treeRes.output || '') : '');
         const candidates = parseUiCandidates(lastTree, 28);
-        const treeQualityPoor = /TreeQuality:\s*(partial|empty|poor)/i.test(lastTree);
-        const needOcr = !treeRes?.ok || treeQualityPoor || candidates.length < 20;
+        let ocrRan = false;
+        let lastOcr = '';
+        let ocrCandidates = [];
 
-        let ocrRes = null;
-        if (needOcr) {
-          ocrRes = await dispatchSwaiTool('ui', { action: 'ocr', limit: 30, skip_dump: true }, 10000, { signal }).catch(() => null);
+        if (!treeRes?.ok || candidates.length === 0) {
+          const ocrRes = await dispatchSwaiTool('ui', { action: 'ocr', limit: 30, skip_dump: true }, 10000, { signal }).catch(() => null);
+          ocrRan = true;
+          lastOcr = String(ocrRes?.ok ? (ocrRes.output || '') : '');
+          if (!treeRes?.ok && !ocrRes?.ok) {
+            return {
+              text: `[ui_auto] Handoff at step ${step}: dump_tree & ocr failed (${treeRes?.error || 'unknown'}).\nSteps:\n${stepLogs.join('\n')}${screenFilePath ? `\n\n[Latest Screenshot]: ${screenFilePath}` : ''}`
+            };
+          }
         }
         const captureMs = Date.now() - capStart;
-
-        if (!treeRes?.ok && !ocrRes?.ok) {
-          return {
-            text: `[ui_auto] Handoff at step ${step}: dump_tree & ocr failed (${treeRes?.error || 'unknown'}).\nSteps:\n${stepLogs.join('\n')}`
-          };
+        const screen = parseScreenSize(lastTree, lastOcr);
+        if (ocrRan) {
+          ocrCandidates = parseOcrCandidates(lastOcr, lastTree, 15);
         }
 
-        const lastOcr = String(ocrRes?.ok ? (ocrRes.output || '') : '');
-        const screen = parseScreenSize(lastTree, lastOcr);
-        const ocrCandidates = needOcr ? parseOcrCandidates(lastOcr, lastTree, 15) : [];
-
         // Anti-repeat guard: if the previous click did not change the screen at all, block repeating that exact choice
-        const currScreenSig = `${lastTree.length}:${lastTree.slice(0, 320)}|${lastOcr.length}:${lastOcr.slice(0, 240)}`;
+        const currScreenSig = `${lastTree.length}:${lastTree.slice(0, 320)}`;
         if (step > 1 && lastChosenAction && lastChosenAction !== 'wait' && currScreenSig === prevScreenSig) {
           blockedActions.add(lastChosenAction);
           stepLogs.push(`Note: 上一步点击 ${lastChosenAction} 后界面无变化，已屏蔽该项以避免死循环`);
@@ -483,29 +491,33 @@ export function apply(ctx, rawConfig) {
 
         const coordActions = new Map();
         const criteria = {};
+        const mergeOcrIntoCriteria = (ocrItems) => {
+          for (const o of ocrItems) {
+            if (!blockedActions.has(o.key)) {
+              criteria[o.key] = o.desc;
+              coordActions.set(o.key, { x: o.x, y: o.y, label: o.text });
+            }
+          }
+          const topAdOcr = ocrItems.find((o) =>
+            o.y < screen.height * 0.16 &&
+            o.x > screen.width * 0.45 &&
+            /领取成功|跳过|关闭|奖励|广告|秒/.test(o.text)
+          );
+          if (topAdOcr && topAdOcr.right < screen.width - 18 && !blockedActions.has('ocr_close_right')) {
+            const closeX = Math.min(screen.width - 32, topAdOcr.right + 34);
+            const closeY = topAdOcr.y;
+            criteria.ocr_close_right = `点击「${topAdOcr.text}」右侧的关闭图标 ✕ (${closeX},${closeY})`;
+            coordActions.set('ocr_close_right', { x: closeX, y: closeY, label: `${topAdOcr.text} 右侧 ✕` });
+          }
+        };
+
         for (const c of candidates) {
           if (!blockedActions.has(c.ref)) {
             criteria[c.ref] = `点击该界面元素: ${c.desc}`;
           }
         }
-        for (const o of ocrCandidates) {
-          if (!blockedActions.has(o.key)) {
-            criteria[o.key] = o.desc;
-            coordActions.set(o.key, { x: o.x, y: o.y, label: o.text });
-          }
-        }
-
-        // Synthesize adjacent close-icon hotspot if an ad/reward banner text sits near the top-right
-        const topAdOcr = ocrCandidates.find((o) =>
-          o.y < screen.height * 0.16 &&
-          o.x > screen.width * 0.45 &&
-          /领取成功|跳过|关闭|奖励|广告|秒/.test(o.text)
-        );
-        if (topAdOcr && topAdOcr.right < screen.width - 18 && !blockedActions.has('ocr_close_right')) {
-          const closeX = Math.min(screen.width - 32, topAdOcr.right + 34);
-          const closeY = topAdOcr.y;
-          criteria.ocr_close_right = `点击「${topAdOcr.text}」右侧的关闭图标 ✕ (${closeX},${closeY})`;
-          coordActions.set('ocr_close_right', { x: closeX, y: closeY, label: `${topAdOcr.text} 右侧 ✕` });
+        if (ocrCandidates.length > 0) {
+          mergeOcrIntoCriteria(ocrCandidates);
         }
 
         // Standard pure-icon corner hotspots (for unlabeled ✕ / back icons outside native tree)
@@ -531,7 +543,7 @@ export function apply(ctx, rawConfig) {
         criteria.wait = '页面正在加载或倒计时中，短暂等待 1 秒后再观察';
         criteria.handoff = '当前情况复杂、模糊、需要输入额外未知信息或需要主模型慢思考接管';
 
-        const stateText = [
+        const buildStateText = () => [
           `[当前子目标]: ${goal}`,
           inputText ? `[待输入文本]: ${inputText} (${typedOnce ? '已输入' : '尚未输入'})` : '',
           `[进度]: 第 ${step}/${maxSteps} 步 (屏幕 ${screen.width}x${screen.height})`,
@@ -540,14 +552,13 @@ export function apply(ctx, rawConfig) {
           lastOcr ? `[当前屏幕 OCR 文字与坐标]:\n${lastOcr.slice(0, 2200)}` : ''
         ].filter(Boolean).join('\n\n');
 
-        let decision;
-        const t0 = Date.now();
-        try {
-          decision = await callSystemOne({
+        const queryJev = async () => {
+          const t0 = Date.now();
+          const res = await callSystemOne({
             baseUrl: config.baseUrl,
             apiKey: effectiveApiKey,
             model: config.model,
-            stateText,
+            stateText: buildStateText(),
             imageDataUrl: screenDataUrl,
             imageDetail: config.imageDetail,
             timeoutMs: config.timeoutMs,
@@ -568,22 +579,63 @@ export function apply(ctx, rawConfig) {
               }
             }
           });
-        } catch (apiErr) {
-          console.error(`[swai-jev] step ${step} API error (${Date.now() - t0}ms): ${apiErr?.message || String(apiErr)}`);
+          const ans = (res && typeof res.answers === 'object' && res.answers !== null)
+            ? res.answers
+            : (res && typeof res === 'object' ? res : {});
           return {
-            text: `[ui_auto] System One API error at step ${step} (${apiErr?.message || String(apiErr)}). Handing back to main agent.\nSteps:\n${stepLogs.join('\n')}\n\n[Latest UI Tree]:\n${lastTree.slice(0, 3500)}`
+            latencyMs: Date.now() - t0,
+            doneProb: extractNoulProb(ans.goal_done),
+            next: extractChoice(ans.next_action)
+          };
+        };
+
+        let evalRes;
+        try {
+          evalRes = await queryJev();
+        } catch (apiErr) {
+          console.error(`[swai-jev] step ${step} API error: ${apiErr?.message || String(apiErr)}`);
+          return {
+            text: `[ui_auto] System One API error at step ${step} (${apiErr?.message || String(apiErr)}). Handing back to main agent.\nSteps:\n${stepLogs.join('\n')}\n\n[Latest UI Tree]:\n${lastTree.slice(0, 3500)}${screenFilePath ? `\n\n[Latest Screenshot]: ${screenFilePath}` : ''}`
           };
         }
 
-        const latencyMs = Date.now() - t0;
-        const answers = (decision && typeof decision.answers === 'object' && decision.answers !== null)
-          ? decision.answers
-          : (decision && typeof decision === 'object' ? decision : {});
-        const doneProb = extractNoulProb(answers.goal_done);
-        const next = extractChoice(answers.next_action);
-        console.error(`[swai-jev] step ${step}/${maxSteps}: capture=${captureMs}ms api=${latencyMs}ms tree=${candidates.length} ocr=${ocrCandidates.length} multimodal=${screenDataUrl ? 'yes' : 'no'} doneProb=${doneProb.toFixed(2)} next=${next.choice || 'none'}(${next.confidence.toFixed(2)})`);
+        let { latencyMs, doneProb, next } = evalRes;
+        console.error(`[swai-jev] step ${step}/${maxSteps} (Tier1): capture=${captureMs}ms api=${latencyMs}ms tree=${candidates.length} ocr=${ocrCandidates.length} multimodal=${screenDataUrl ? 'yes' : 'no'} doneProb=${doneProb.toFixed(2)} next=${next.choice || 'none'}(${next.confidence.toFixed(2)})`);
+
+        // Tier 2 (Confidence-Driven OCR Escalation): if Tier 1 had low confidence or handoff and OCR hasn't run yet,
+        // enrich candidates with CoreVision OCR + ad-close anchors and let Jev re-evaluate BEFORE falling back to System 2!
+        const needsTier2Ocr = !ocrRan && doneProb < minConf && (!next.choice || next.choice === 'handoff' || next.confidence < minConf);
+        if (needsTier2Ocr) {
+          const ocrStart = Date.now();
+          const ocrRes = await dispatchSwaiTool('ui', { action: 'ocr', limit: 30, skip_dump: true }, 10000, { signal }).catch(() => null);
+          const ocrMs = Date.now() - ocrStart;
+          ocrRan = true;
+          lastOcr = String(ocrRes?.ok ? (ocrRes.output || '') : '');
+          ocrCandidates = parseOcrCandidates(lastOcr, lastTree, 15);
+          if (ocrCandidates.length > 0) {
+            mergeOcrIntoCriteria(ocrCandidates);
+            try {
+              const retryRes = await queryJev();
+              latencyMs = retryRes.latencyMs;
+              doneProb = retryRes.doneProb;
+              next = retryRes.next;
+              console.error(`[swai-jev] step ${step}/${maxSteps} (Tier2+OCR): ocr=${ocrMs}ms api=${latencyMs}ms ocrItems=${ocrCandidates.length} doneProb=${doneProb.toFixed(2)} next=${next.choice || 'none'}(${next.confidence.toFixed(2)})`);
+            } catch (retryErr) {
+              console.error(`[swai-jev] step ${step} Tier2 API error: ${retryErr?.message || String(retryErr)}`);
+            }
+          } else {
+            console.error(`[swai-jev] step ${step}/${maxSteps} (Tier2+OCR): ocr=${ocrMs}ms found 0 new text items, proceeding to Tier3 handoff`);
+          }
+        }
+
+        const buildRichHandoffContext = () => [
+          lastTree ? `[Current UI Tree]:\n${lastTree.slice(0, 3200)}` : '',
+          lastOcr ? `[Current OCR Text & Coordinates]:\n${lastOcr.slice(0, 2000)}` : '',
+          screenFilePath ? `[Latest Screenshot File]: ${screenFilePath}` : ''
+        ].filter(Boolean).join('\n\n');
 
         if (doneProb >= minConf) {
+          if (screenFilePath) fsp.unlink(screenFilePath).catch(() => {});
           stepLogs.push(`Step ${step}: goal_done (p=${doneProb.toFixed(2)}, multimodal=${screenDataUrl ? 'yes' : 'no'})`);
           return {
             text: `[ui_auto] Sub-goal achieved in ${step - 1} action(s) (doneProb=${doneProb.toFixed(2)}).\nSteps:\n${stepLogs.join('\n')}\n\n[Final UI Tree]:\n${lastTree.slice(0, 2500)}`
@@ -593,7 +645,7 @@ export function apply(ctx, rawConfig) {
         if (next.choice === 'handoff') {
           stepLogs.push(`Step ${step}: handoff (conf=${next.confidence.toFixed(2)})`);
           return {
-            text: `[ui_auto] Handoff to main agent at step ${step} (conf=${next.confidence.toFixed(2)}).\nSteps:\n${stepLogs.join('\n')}\n\n[Current UI Tree]:\n${lastTree.slice(0, 3500)}`
+            text: `[ui_auto] Handoff to main agent at step ${step} (conf=${next.confidence.toFixed(2)}).\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
           };
         }
 
@@ -605,9 +657,12 @@ export function apply(ctx, rawConfig) {
             .join(', ');
           stepLogs.push(`Step ${step}: low_confidence (${next.choice || 'none'} conf=${next.confidence.toFixed(2)} < ${minConf})`);
           return {
-            text: `[ui_auto] Low confidence at step ${step} (${topChoices || next.choice}); handing back to main agent.\nSteps:\n${stepLogs.join('\n')}\n\n[Current UI Tree]:\n${lastTree.slice(0, 3500)}`
+            text: `[ui_auto] Low confidence at step ${step} (${topChoices || next.choice}); handing back to main agent with pre-captured context.\nSteps:\n${stepLogs.join('\n')}\n\n${buildRichHandoffContext()}`
           };
         }
+
+        // We're executing a confident Tier1/Tier2 action; clean up this step's temporary screenshot
+        if (screenFilePath) fsp.unlink(screenFilePath).catch(() => {});
 
         // Notify ThinkingCapsule of fast Jev step
         dispatchSwaiTool('swai_capsule_event', {
