@@ -390,13 +390,11 @@ export function apply(ctx, rawConfig) {
           return '';
         }
         return [
-          '# MANDATORY UI AUTOMATION ROUTING: Jev (System One) `ui_auto` FIRST',
-          '- **STRICT RULE**: Jev multimodal fast decision engine (`ui_auto`) is ENABLED (`minConfidence=' + cfg.minConfidence + '`, text tree + live screenshot). It is ~8x faster than main-model turns.',
-          '- For **EVERY** HarmonyOS UI automation task (navigating tabs/menus, clicking buttons/items, dismissing popups/ads, scrolling, typing into search/form fields, verifying screen progress):',
-          '  1. Only use `ui(action="launch_app")` if you need to open an app first.',
-          '  2. **MUST call `ui_auto(goal="...", input_text="...")` FIRST** as your primary UI execution tool — **DO NOT** call `capture_screen`, `ui(dump_tree)`, `ui(find_and_click)`, or `ui(click_point)` turn-by-turn beforehand, EVEN IF a loaded UI skill (`hmos-ui-automation` or an app skill) suggests `ui` / `capture_screen`.',
-          '  3. Only fall back to manual `ui(...)` / `capture_screen` / `ocr` AFTER `ui_auto` explicitly returns `handoff` or `low_confidence` for a blocked step; once that single step is resolved, **immediately return to `ui_auto`** for the next sub-goal.',
-          '- Use `jev_decide` for fast 1-second multimodal status checks (`noul` / `choice`) instead of burning a slow `capture_screen` main-model turn just to check if a popup/ad/loading finished.'
+          '# STRICT UI AUTOMATION TOOL PRIORITY (Jev ENABLED)',
+          'Follow this exact 3-tier priority order for ALL HarmonyOS UI automation & screen inspection tasks (`minConfidence=' + cfg.minConfidence + '`):',
+          '- **Priority 1 (ALWAYS FIRST — Fast Multimodal Vision)**: `ui_auto` (multi-step tapping, navigation, dismissing ads/popups, scrolling, typing) and `jev_decide` (fast 1s visual/state checks). Only call `ui(action="launch_app")` beforehand if opening a new app. **DO NOT** bypass `ui_auto` / `jev_decide` even if a loaded UI skill mentions `ui` or `capture_screen`.',
+          '- **Priority 2 (ONLY AFTER `ui_auto` returns `handoff` or `low_confidence`)**: Use native `ui` (`dump_tree` / `ocr` / `find_and_click` / `click_point` / `back`) or `capture_screen` to resolve the single blocked step, then **immediately return to Priority 1 (`ui_auto`)** for subsequent steps.',
+          '- **Priority 3 (LAST RESORT ONLY — Code / Pixel Scripts)**: `offline_code` (Python PIL pixel scanning / ASCII grid analysis) or shell `snapshot_display` scripts are **STRICTLY FORBIDDEN** for locating UI buttons or inspecting screen state unless BOTH Priority 1 (`ui_auto` / `jev_decide`) AND Priority 2 (`ui` / `ocr`) have already been tried and failed.'
         ].join('\n');
       }
     });

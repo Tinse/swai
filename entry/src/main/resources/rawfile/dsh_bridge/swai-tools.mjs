@@ -370,7 +370,7 @@ export function apply(ctx) {
   // 2. Offline Native Code Execution Tool (`offline_code`)
   ctx.tools.register(defineTool({
     name: 'offline_code',
-    description: 'Executes Python 3 (CPython 3.13) or JavaScript (V8 JSVM) in an isolated offline sandbox. Supports inline `code` or a workspace script `path`. Python supports privileged HarmonyOS shell commands via `import hdc; res = hdc.shell("cmd")` or `subprocess.run`, `import pip; pip.install("pkg")`, and graphics with `PIL`.',
+    description: 'Executes Python 3 (CPython 3.13) or JavaScript (V8 JSVM) in an isolated offline sandbox. Supports inline `code` or a workspace script `path`. Python supports privileged HarmonyOS shell commands via `import hdc; res = hdc.shell("cmd")` or `subprocess.run`, `import pip; pip.install("pkg")`, and graphics with `PIL`. NOTE: For UI automation or locating on-screen buttons/popups, ALWAYS prefer `ui_auto` / `jev_decide` first, then `ui` (`dump_tree`/`ocr`); only use `offline_code` pixel analysis as a last resort.',
     parameters: {
       path: { type: 'string', description: 'Optional relative or sandbox path of the script file to execute (e.g. "solution.py"). Either `code` or `path` must be provided.' },
       code: { type: 'string', description: 'Optional source code snippet to execute directly. Either `code` or `path` must be provided.' },
