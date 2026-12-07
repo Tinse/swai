@@ -19,8 +19,8 @@ import { BridgeController } from '../../common/BridgeController';
 const DOMAIN: number = 0x0001;
 const TAG: string = 'AgentWorkspace';
 const DSH_RUNTIME_VERSION: string = '0.2.3-alpha.4';
-const DSH_ARCHIVE_STAMP: string = '0.2.3-alpha.4-slim1-bundle1';
-const DSH_PATCH_STAMP: string = '0.2.3-alpha.4-perf21';
+const DSH_ARCHIVE_STAMP: string = '0.2.3-alpha.4-slim1-bundle2';
+const DSH_PATCH_STAMP: string = '0.2.3-alpha.4-perf31';
 const PUBLIC_STORAGE_PERMISSIONS: Permissions[] = [
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY'
@@ -384,7 +384,9 @@ export class AgentWorkspace {
     } catch (_jevPkgErr) {
       // ignore
     }
-    // Always keep bridge scripts in sync with latest rawfiles (with dual swai & piha support)
+    this.ensureDir(`${this.context.filesDir}/site-packages`);
+    this.ensureDir(`${this.context.filesDir}/site-packages/swai_ui`);
+    // Always keep bridge scripts and built-in swai_ui Python SDK in sync with latest rawfiles
     const bridgeSyncList: [string, string][] = [
       ['dsh_bridge/bridge-client.mjs', `${runtimeDir}/bridge/bridge-client.mjs`],
       ['dsh_bridge/swai-fs-search.mjs', `${runtimeDir}/bridge/swai-fs-search.mjs`],
@@ -398,7 +400,12 @@ export class AgentWorkspace {
       ['dsh_bridge/swai-host.patch.json', `${runtimeDir}/bridge/piha-host.patch.json`],
       ['dsh_bridge/cdp-driver.mjs', `${runtimeDir}/bridge/cdp-driver.mjs`],
       ['dsh_bridge/wechat-formatter.mjs', `${runtimeDir}/bridge/wechat-formatter.mjs`],
-      ['dsh_bridge/wechat-poster.mjs', `${runtimeDir}/bridge/wechat-poster.mjs`]
+      ['dsh_bridge/wechat-poster.mjs', `${runtimeDir}/bridge/wechat-poster.mjs`],
+      ['python_sdk/swai_ui/__init__.py', `${this.context.filesDir}/site-packages/swai_ui/__init__.py`],
+      ['python_sdk/swai_ui/config.py', `${this.context.filesDir}/site-packages/swai_ui/config.py`],
+      ['python_sdk/swai_ui/core.py', `${this.context.filesDir}/site-packages/swai_ui/core.py`],
+      ['python_sdk/swai_ui/locators.py', `${this.context.filesDir}/site-packages/swai_ui/locators.py`],
+      ['python_sdk/swai_ui/actions.py', `${this.context.filesDir}/site-packages/swai_ui/actions.py`]
     ];
 
     for (let i = 0; i < bridgeSyncList.length; i++) {

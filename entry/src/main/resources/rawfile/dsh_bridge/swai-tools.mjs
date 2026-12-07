@@ -55,14 +55,12 @@ function redactUiTargetSummary(action, args) {
         const tgt = s?.ref || s?.target || 'input';
         return `type(${tgt}, <输入内容>${s?.auto_send ? ', auto_send' : ''})`;
       }
-      if (op === 'click_anchor' && s?.anchor) return `click_anchor(${s.anchor})`;
       if (op === 'launch' && s?.bundle_name) return `launch(${s.bundle_name})`;
-      if (op === 'tap') return `tap(${s?.ref || s?.target || s?.text || ''})`;
+      if (op === 'tap') return `tap(${s?.ref || s?.target || s?.text || (s?.x !== undefined ? `(${s.x},${s.y})` : '')})`;
       return op;
     });
     return ops.join(' -> ');
   }
-  if (action === 'click_anchor') return String(args.anchor || '');
   if (action === 'click_point') return `(${args.x},${args.y})`;
   if (action === 'swipe') return String(args.direction || `(${args.x1},${args.y1})->(${args.x2},${args.y2})`);
   return String(args.ref || args.text || args.contains_text || args.id || args.bundle_name || '');
@@ -205,6 +203,82 @@ async function getCdpDriver() {
   return cdpDriverInstance;
 }
 
+export function _setCdpDriverForTest(driver) {
+  cdpDriverInstance = driver || null;
+}
+
+async function callLocalJevProxy(payload, signal, timeoutMs = 10000) {
+  const url = (process.env.SWAI_JEV_LOCAL_URL || '').trim();
+  const token = (process.env.SWAI_JEV_LOCAL_TOKEN || '').trim();
+  if (!url) {
+    return { ok: false, reason: 'jev_proxy_unavailable' };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(2000, timeoutMs));
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      return { ok: false, reason: 'aborted' };
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['X-Swai-Token'] = token;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return { ok: false, reason: 'invalid_json', error: text.slice(0, 200) };
+    }
+  } catch (err) {
+    return { ok: false, reason: 'request_error', error: err?.message || String(err) };
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+function extractJevChoice(ans) {
+  if (!ans || typeof ans !== 'object') return { choice: '', confidence: 0 };
+  if (ans.choice && typeof ans.choice === 'object') {
+    let bestK = '';
+    let bestV = 0;
+    for (const [k, v] of Object.entries(ans.choice)) {
+      if (typeof v === 'number' && v >= bestV) {
+        bestK = k;
+        bestV = v;
+      }
+    }
+    return { choice: bestK, confidence: bestV };
+  }
+  const choice = String(ans.choice || ans.value || '');
+  let conf = typeof ans.confidence === 'number' ? ans.confidence : 0;
+  if (conf === 0 && ans.probabilities && typeof ans.probabilities === 'object') {
+    if (choice && typeof ans.probabilities[choice] === 'number') {
+      conf = ans.probabilities[choice];
+    } else {
+      let bestK = '';
+      let bestV = 0;
+      for (const [k, v] of Object.entries(ans.probabilities)) {
+        if (typeof v === 'number' && v >= bestV) {
+          bestK = k;
+          bestV = v;
+        }
+      }
+      return { choice: choice || bestK, confidence: bestV };
+    }
+  }
+  return { choice, confidence: conf };
+}
+
 let wechatPosterInstance = null;
 async function getWeChatPoster() {
   if (!wechatPosterInstance) {
@@ -277,12 +351,12 @@ export function apply(ctx) {
       order: 400,
       text: () => [
         '# Mobile Host Capabilities & Web Navigation',
-        '- For viewing, opening, or interacting with webpages (including login pages, search engines, articles), ALWAYS prefer the in-app ArkWeb browser tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_evaluate`, `browser_extract_text`). This activates the in-app ArkWeb overlay and performs resilient CDP automation.',
+        '- For viewing, opening, or interacting with webpages (including login pages, search engines, articles), ALWAYS prefer the in-app ArkWeb browser tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_act`, `browser_evaluate`, `browser_extract_text`). This activates the in-app ArkWeb overlay and performs resilient CDP automation. When Jev System One is enabled, use `browser_act(goal, inputs?)` for fast multi-step DOM navigation without per-step LLM round-trips.',
         '- For WeChat Official Account formatting and draft publishing, use `wechat_render_article` and `wechat_post_draft`.',
         '- Do NOT attempt to launch external browser apps (like com.huawei.hmos.browser) via shell commands or `ui(action="launch_app")` unless explicitly requested by the user.',
-        '- For HarmonyOS UI automation, check loaded DSH skills (such as `hmos-ui-automation` or app-specific skills like `wechat-ui-automation`) via `skill` tool when automating phone apps. Use `ui` (`action="list_apps"` to discover real HarmonyOS bundle names, `dump_tree` reading App/Page/TreeQuality/@ref/id, `click_anchor` for unlabeled icons, `ocr` automatically cropped to the target window, and `run_sequence` for deterministic multi-step flows). After completing a repeatable multi-step UI task, use `ui_skill_save` (`inspect_trace` -> `save`) to save a reusable 5-section skill.',
+        '- For HarmonyOS UI automation (works generically on ANY installed app without app-specific hardcoding): use `ui` for single exploratory steps (`list_apps`, `launch_app`, `find_and_click` with cached `@ref`/`id`/`text`, `input_text`, `wait_for_ui`, `run_sequence`). Whenever a task involves >=2 predictable UI steps, waits, loops, or list extraction, dynamically write and run a short Python script via `offline_code` using the built-in `import swai_ui as ui` microkernel SDK (`ui.launch`, `ui.wait_click`, `ui.type_text`, `ui.wait_until`, `ui.dismiss_if_present`, `ui.assert_state`, `ui.confirm_required`, wrapped in `ui.run_skill`). When Jev System One is enabled, leverage `ui.act(subgoal)` for exploratory multi-step micro-loops with automatic confidence escalation, `ui.judge(questions)` for single-pass parallel checks (tree-first, zero screenshot when tree is full), `ui.wait_click(..., intent="...", semantic_fallback=True)` for automatic disambiguation/self-healing, `ui.dismiss_if_present(use_jev=True)` for smart popup clearing, and `ui.locate_box()` when visual grounding is needed. Only call `ui(action="ocr")` or `capture_screen` when `TreeQuality` is `sparse`/`empty`, locating unlabeled icons, or recovering from a `swai_ui` Fail-Fast diagnostic. After completing a repeatable multi-step UI task, use `ui_skill_save` (`inspect_trace` -> `save`) to save a reusable 5-section skill.',
         '- For native HarmonyOS system capabilities (such as system Calendar management or saving/exporting files to System File Manager / Gallery), ALWAYS load the matching DSH skill (e.g. `hmos-calendar`, `hmos-files`) first for exact actions, parameters, and safety rules, then call the unified `hmos_service` gateway tool instead of simulating taps in system apps.',
-        '- For inspecting the current device screen, call `capture_screen` (hardware capture via `snapshot_display`/`uitest screenCap`). Vision-capable models receive the image inline; text-only models receive the saved file path and can follow up with `ui(action="ocr")` or `ui(action="dump_tree")`.',
+        '- For inspecting the current device screen visually (e.g. unlabeled icons, Canvas/WebView/ad screens, or final visual verification), call `capture_screen`. Vision-capable models receive the clean full screenshot inline; text-only models receive the saved file path and can follow up with `ui(action="ocr")` or `ui(action="dump_tree")`.',
         '- You have direct access to `glob` and `grep` (in-process native filesystem search), `read`/`write`/`edit` for workspace files, `bash` for HarmonyOS system commands (runs with `uid=2000` and automatically bridges `/data/storage/` sandbox paths via debug mount), `offline_code` for Python 3.13 / JS V8 execution (supports `code` or workspace `path`, `import hdc`, `import pip`, and `PIL`), and `remote_bash` for remote server execution via SSH.'
       ].join('\n')
     });
@@ -291,7 +365,7 @@ export function apply(ctx) {
   // 1. UI Automation Tool (`ui`)
   ctx.tools.register(defineTool({
     name: 'ui',
-    description: 'High-level native HarmonyOS UI automation tool backed by uitest/uinput, CoreVision OCR, and in-process overlay management. Launches apps (supporting split screen), dumps visible element layout tree with auto-calculated coordinates, clicks by ref/text/id/anchor, types Chinese/UTF-8 text, and executes multi-step sequences. NOTE: When `ui_auto` (Jev) is enabled in the system prompt, use `ui(action="launch_app")` to open an app and then delegate routine multi-step tapping/navigation/popup-dismissal to `ui_auto` FIRST; only fall back to manual `ui` actions when `ui_auto` returns `handoff` or `low_confidence`.',
+    description: 'Unified native HarmonyOS UI automation tool backed by uitest/uinput and direct-file CoreVision OCR. Launches apps (returns initial interactive tree), reuses cached @ref coordinates without redundant re-dumps, types Chinese/UTF-8 text (including RichEditor), batches multi-step flows via `run_sequence`, and waits locally via `wait_for_ui`.',
     parameters: {
       action: {
         type: 'string',
@@ -299,10 +373,10 @@ export function apply(ctx) {
           'dump_tree',
           'find_and_click',
           'click_point',
-          'click_anchor',
           'input_text',
           'run_sequence',
           'ocr',
+          'wait_for_ui',
           'swipe',
           'back',
           'home',
@@ -313,24 +387,19 @@ export function apply(ctx) {
         required: true
       },
       bundle_name: { type: 'string', description: 'Target bundle name to isolate layout or launch (e.g. "com.huawei.hmos.notepad")' },
-      ability_name: { type: 'string', description: 'Target UIAbility name for launch_app (default: "EntryAbility")' },
-      clone_index: { type: 'number', description: 'For launch_app when a "选择打开方式" app-clone chooser appears: 0-based index to auto-select (default: 0 = first/main app)' },
+      ability_name: { type: 'string', description: 'Target UIAbility name for launch_app (auto-detected if omitted)' },
+      clone_index: { type: 'number', description: 'For launch_app when a "选择打开方式" app-clone chooser appears: 0-based index to auto-select (default: 0)' },
       auto_select_clone: { type: 'boolean', description: 'For launch_app: automatically select clone_index if "选择打开方式" chooser appears (default: true)' },
       text: { type: 'string', description: 'Exact or preferred visible text/hint/description to match' },
       contains_text: { type: 'string', description: 'Case-insensitive substring match against element text/hint/description/id' },
       id: { type: 'string', description: 'Component resource ID to match' },
-      type: { type: 'string', description: 'Component type filter (e.g. "Button", "TextInput", "ListItem")' },
-      ref: { type: 'string', description: 'Element reference tag from dump_tree e.g. "@4" or "4"' },
+      type: { type: 'string', description: 'Component type filter (e.g. "Button", "TextInput", "RichEditor")' },
+      ref: { type: 'string', description: 'Element reference tag from dump_tree / post-action state e.g. "@4" or "4"' },
       index: { type: 'number', description: '0-based match index when multiple elements match (default: 0)' },
       clickable_only: { type: 'boolean', description: 'For dump_tree: only show clickable nodes (default: false)' },
       include_all: { type: 'boolean', description: 'For dump_tree: include unlabeled/non-interactive container nodes (default: false)' },
-      limit: { type: 'number', description: 'For dump_tree: max nodes to return (default: 100)' },
-      use_ocr: { type: 'boolean', description: 'For dump_tree or find_and_click: supplement or fallback to CoreVision OCR' },
-      anchor: {
-        type: 'string',
-        enum: ['search', 'back', 'more', 'chat_input', 'voice_toggle', 'send'],
-        description: 'Visual semantic anchor for click_anchor'
-      },
+      limit: { type: 'number', description: 'For dump_tree / ocr: max nodes or OCR lines to return (default: 100 / 60)' },
+      use_ocr: { type: 'boolean', description: 'For dump_tree: also append CoreVision OCR text (auto-activates when TreeQuality != full)' },
       x: { type: 'number', description: 'Screen X coordinate (for click_point or input_text target focus)' },
       y: { type: 'number', description: 'Screen Y coordinate (for click_point or input_text target focus)' },
       click_mode: {
@@ -340,16 +409,20 @@ export function apply(ctx) {
       },
       content: { type: 'string', description: 'Text content to type (supports Chinese/UTF-8)' },
       clear_first: { type: 'boolean', description: 'For input_text: clear existing text before typing (default: true)' },
-      auto_send: { type: 'boolean', description: 'For input_text: automatically click send button after typing (default: false)' },
+      auto_send: { type: 'boolean', description: 'For input_text: submit via Enter / Send button after typing (default: false)' },
       direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: 'Swipe direction when coordinates are omitted' },
       x1: { type: 'number', description: 'Swipe start X coordinate' },
       y1: { type: 'number', description: 'Swipe start Y coordinate' },
       x2: { type: 'number', description: 'Swipe end X coordinate' },
       y2: { type: 'number', description: 'Swipe end Y coordinate' },
-      duration_ms: { type: 'number', description: 'Swipe duration in ms (default: 350, range: 100-3000)' },
+      duration_ms: { type: 'number', description: 'Swipe duration in ms (default: 320, range: 100-3000)' },
+      until_text: { type: 'string', description: 'For wait_for_ui: regex text to wait for locally via NPU OCR (omit to wait for screen settle)' },
+      timeout_ms: { type: 'number', description: 'For wait_for_ui: max local polling duration in ms (default: 25000, max: 60000)' },
+      poll_ms: { type: 'number', description: 'For wait_for_ui: local polling interval in ms (default: 900, range: 450-4000)' },
+      skip_feedback: { type: 'boolean', description: 'Skip post-action dumpLayout for fast consecutive actions (default: false)' },
       steps: {
         type: 'array',
-        description: 'Ordered step objects for run_sequence: {op: "launch"|"tap"|"click_anchor"|"type"|"clear"|"scroll"|"swipe"|"key"|"back"|"wait"|"assert", ...}',
+        description: 'Ordered step objects for run_sequence: {op: "launch"|"tap"|"type"|"scroll"|"swipe"|"key"|"back"|"home"|"wait"|"assert", ...}',
         items: {
           type: 'object',
           additionalProperties: true
@@ -361,7 +434,10 @@ export function apply(ctx) {
       render: renderTextOutput
     },
     async execute(args, exec) {
-      const res = await dispatchSwaiTool('ui', args, 45000, { signal: exec?.signal });
+      const uiTimeoutMs = args?.action === 'wait_for_ui'
+        ? Math.max(45000, Math.min(75000, Number(args?.timeout_ms || 25000) + 12000))
+        : 45000;
+      const res = await dispatchSwaiTool('ui', args, uiTimeoutMs, { signal: exec?.signal });
       recordUiTrace(String(args?.action || 'unknown'), args, res);
       return { text: res.ok ? (res.output || 'Success') : `Error: ${res.error || 'UI action failed'}` };
     }
@@ -370,13 +446,13 @@ export function apply(ctx) {
   // 2. Offline Native Code Execution Tool (`offline_code`)
   ctx.tools.register(defineTool({
     name: 'offline_code',
-    description: 'Executes Python 3 (CPython 3.13) or JavaScript (V8 JSVM) in an isolated offline sandbox. Supports inline `code` or a workspace script `path`. Python supports privileged HarmonyOS shell commands via `import hdc; res = hdc.shell("cmd")` or `subprocess.run`, `import pip; pip.install("pkg")`, and graphics with `PIL`. NOTE: For UI automation or locating on-screen buttons/popups, ALWAYS prefer `ui_auto` / `jev_decide` first, then `ui` (`dump_tree`/`ocr`); only use `offline_code` pixel analysis as a last resort.',
+    description: 'Executes Python 3 (CPython 3.13) or JavaScript (V8 JSVM) in an isolated offline sandbox. Supports inline `code` or a workspace script `path`. Python has built-in `import swai_ui as ui` (configurable App-agnostic UI automation microkernel SDK with Tree-First + lazy NPU OCR + Fail-Fast diagnostics + System One `ui.act` micro-loop, `ui.judge` parallel evaluation, `ui.decide`/`ui.check`/`ui.locate_box`, and Jev disambiguation/self-healing), `import hdc; res = hdc.shell("cmd")`, `import pip`, and `PIL`. Prefer dynamically generating short `swai_ui` Python scripts for >=2-step UI flows, loops, data extraction, or waiting.',
     parameters: {
       path: { type: 'string', description: 'Optional relative or sandbox path of the script file to execute (e.g. "solution.py"). Either `code` or `path` must be provided.' },
       code: { type: 'string', description: 'Optional source code snippet to execute directly. Either `code` or `path` must be provided.' },
       language: { type: 'string', enum: ['python', 'javascript'], description: 'Language runtime (default: python, auto-detected from file extension when path is specified)' },
       input_json: { type: 'string', description: 'JSON string injected as __input__ (Python) or input (JS)' },
-      timeout_ms: { type: 'number', description: 'Execution timeout in ms (100-60000, default: 15000)' }
+      timeout_ms: { type: 'number', description: 'Execution timeout in ms (100-120000, default: 15000)' }
     },
     output: {
       schema: TEXT_OUTPUT_SCHEMA,
@@ -389,9 +465,9 @@ export function apply(ctx) {
         return { text: 'Error: Either `code` or `path` must be provided.' };
       }
       const timeoutMs = typeof args?.timeout_ms === 'number' && Number.isFinite(args.timeout_ms)
-        ? Math.min(Math.max(Math.round(args.timeout_ms), 100), 60000)
+        ? Math.min(Math.max(Math.round(args.timeout_ms), 100), 120000)
         : 15000;
-      const res = await dispatchSwaiTool('offline_code', args, timeoutMs + 3000, { signal: exec?.signal });
+      const res = await dispatchSwaiTool('offline_code', args, timeoutMs + 5000, { signal: exec?.signal });
       return { text: res.ok ? res.output : `Error: ${res.error || 'Execution failed'}` };
     }
   }));
@@ -421,7 +497,7 @@ export function apply(ctx) {
   // 4. Native Hardware Screen Capture Tool (`capture_screen`)
   ctx.tools.register(defineTool({
     name: 'capture_screen',
-    description: 'Captures the current HarmonyOS device screen natively using `snapshot_display` / `uitest screenCap` into the workspace and attaches the image for visual inspection when the active model supports image input. NOTE: When `ui_auto` / `jev_decide` (Jev) is enabled, prefer `ui_auto` or `jev_decide` FIRST for UI navigation and state checks (they already capture live screenshots internally) instead of calling `capture_screen` on every turn.',
+    description: 'Captures a clean current HarmonyOS device screenshot natively using `snapshot_display` / `uitest screenCap` into the workspace and attaches the image inline for visual inspection when the active model supports vision. Use when `TreeQuality` is `sparse`/`empty`, when locating unlabeled icons, or when visual confirmation is required.',
     parameters: {
       output_path: {
         type: 'string',
@@ -467,8 +543,8 @@ export function apply(ctx) {
       const fallbackTmp = shellSingleQuote(path.join(tempDir, `_snap_${randomUUID().slice(0, 8)}.jpeg`));
       const tmpLocal = shellSingleQuote(`/data/local/tmp/_swai_cap_${randomUUID().slice(0, 8)}.jpeg`);
       const snapCmd = isJpeg
-        ? `rm -f ${escapedTarget} ${tmpLocal} && ((snapshot_display -f ${escapedTarget} >/dev/null 2>&1 && [ -s ${escapedTarget} ]) || (snapshot_display -f ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget}) || (uitest screenCap -p ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget})) && chmod 666 ${escapedTarget} 2>/dev/null; rm -f ${tmpLocal}; [ -s ${escapedTarget} ]`
-        : `rm -f ${escapedTarget} ${fallbackTmp} ${tmpLocal} && ((uitest screenCap -p ${escapedTarget} >/dev/null 2>&1 && [ -s ${escapedTarget} ]) || (uitest screenCap -p ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget}) || (snapshot_display -f ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget})) && chmod 666 ${escapedTarget} 2>/dev/null; rm -f ${tmpLocal}; [ -s ${escapedTarget} ]`;
+        ? `rm -f ${escapedTarget} ${tmpLocal} && ((snapshot_display -f ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget}) || (uitest screenCap -p ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget})) && chmod 666 ${escapedTarget} 2>/dev/null; rm -f ${tmpLocal}; [ -s ${escapedTarget} ]`
+        : `rm -f ${escapedTarget} ${fallbackTmp} ${tmpLocal} && ((uitest screenCap -p ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget}) || (snapshot_display -f ${tmpLocal} >/dev/null 2>&1 && [ -s ${tmpLocal} ] && cp ${tmpLocal} ${escapedTarget})) && chmod 666 ${escapedTarget} 2>/dev/null; rm -f ${tmpLocal}; [ -s ${escapedTarget} ]`;
 
       const snapRes = await dispatchSwaiTool('bash', { command: snapCmd, timeout_seconds: 15 }, 20000, { signal: exec?.signal });
       if (!snapRes.ok) {
@@ -682,6 +758,215 @@ export function apply(ctx) {
       const cdp = await getCdpDriver();
       const txt = await cdp.extractText();
       return { text: txt };
+    }
+  }));
+
+  // 10b. Ultra-Fast System One Browser Micro-Loop (`browser_act`, inspired by jev-ultrafast)
+  ctx.tools.register(defineTool({
+    name: 'browser_act',
+    description: 'Ultra-fast System One multi-step webpage navigation loop over indexed CDP DOM snapshots (zero screenshot overhead). Executes clicks/scrolls/preset-inputs locally via Jev and escalates back to the main agent on low confidence, free-text input, or completion.',
+    parameters: {
+      goal: { type: 'string', description: 'Subgoal to achieve on the current webpage (e.g. "Open pricing page and switch to annual billing")', required: true },
+      inputs: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Optional key-value map of preset text inputs (e.g. {"search": "HarmonyOS"}) to fill if Jev selects an input element'
+      },
+      max_steps: { type: 'number', description: 'Max System One micro-steps (default 6, range 1-12)' },
+      min_confidence: { type: 'number', description: 'Confidence threshold below which control escalates back to main agent (default 0.72)' }
+    },
+    output: {
+      schema: TEXT_OUTPUT_SCHEMA,
+      render: renderTextOutput
+    },
+    async execute(args, exec) {
+      const goal = String(args?.goal || '').trim();
+      if (!goal) {
+        return { text: 'Error: Missing required parameter "goal".' };
+      }
+      const maxSteps = Math.min(12, Math.max(1, Number(args?.max_steps || 6)));
+      const minConf = typeof args?.min_confidence === 'number' && Number.isFinite(args.min_confidence)
+        ? Math.min(0.99, Math.max(0.3, args.min_confidence))
+        : 0.72;
+      const presetInputs = (args?.inputs && typeof args.inputs === 'object' && !Array.isArray(args.inputs))
+        ? args.inputs
+        : {};
+      const cdp = await getCdpDriver();
+      const stepsLog = [];
+
+      const findPresetText = (el) => {
+        const entries = Object.entries(presetInputs);
+        if (entries.length === 0) return null;
+        if (entries.length === 1) return String(entries[0][1]);
+        const hay = `${el.label || ''} ${el.type || ''} ${el.tag || ''}`.toLowerCase();
+        for (const [k, v] of entries) {
+          if (hay.includes(String(k).toLowerCase())) {
+            return String(v);
+          }
+        }
+        return null;
+      };
+
+      for (let step = 1; step <= maxSteps; step++) {
+        if (exec?.signal?.aborted) {
+          return { text: JSON.stringify({ status: 'ABORTED', steps: stepsLog }, null, 2) };
+        }
+        const snap = await cdp.snapshot('both');
+        const elements = Array.isArray(snap?.elements) ? snap.elements.slice(0, 45) : [];
+        const criteria = {
+          __DONE__: 'The webpage goal has been achieved; stop now',
+          __SCROLL_DOWN__: 'Target element is below the fold; scroll down',
+          __SCROLL_UP__: 'Scroll back up the page',
+          __BLOCKED__: 'Encountered CAPTCHA, login wall, missing free-text input, or ambiguity; escalate to main agent'
+        };
+        const elByKey = new Map();
+        for (const el of elements) {
+          const key = `e${el.idx}`;
+          elByKey.set(key, el);
+          const typePart = el.type ? ` type="${el.type}"` : '';
+          criteria[key] = `<${el.tag}${typePart}> ${(el.label || el.href || '').slice(0, 80)}`;
+        }
+
+        const historyStr = stepsLog.length > 0
+          ? stepsLog.slice(-4).map((s) => `#${s.step}:${s.action}(${s.target})`).join('; ')
+          : 'none';
+        const stateText = [
+          `[Goal]: ${goal}`,
+          `[Page]: ${snap?.title || ''} | ${snap?.url || ''}`,
+          `[History]: ${historyStr}`,
+          `[Snippet]: ${String(snap?.text || '').slice(0, 900)}`
+        ].join('\n');
+
+        const jevRes = await callLocalJevProxy({
+          state_text: stateText,
+          questions: {
+            next_action: {
+              type: 'choice',
+              instructions: `Select the single next DOM action for goal: ${goal}`,
+              criteria
+            }
+          }
+        }, exec?.signal, 10000);
+
+        if (!jevRes?.ok) {
+          return {
+            text: JSON.stringify({
+              status: 'JEV_UNAVAILABLE',
+              reason: jevRes?.reason || jevRes?.error || 'jev_failed',
+              url: snap?.url || '',
+              title: snap?.title || '',
+              steps: stepsLog
+            }, null, 2)
+          };
+        }
+
+        const answers = (jevRes.answers && typeof jevRes.answers === 'object') ? jevRes.answers : jevRes;
+        const { choice, confidence } = extractJevChoice(answers.next_action);
+        if (!choice || confidence < minConf) {
+          return {
+            text: JSON.stringify({
+              status: 'LOW_CONFIDENCE',
+              best_choice: choice,
+              confidence,
+              min_confidence: minConf,
+              url: snap?.url || '',
+              title: snap?.title || '',
+              steps: stepsLog
+            }, null, 2)
+          };
+        }
+
+        if (choice === '__DONE__') {
+          stepsLog.push({ step, action: 'done', target: goal, confidence });
+          return {
+            text: JSON.stringify({
+              status: 'DONE',
+              url: snap?.url || '',
+              title: snap?.title || '',
+              text_preview: String(snap?.text || '').slice(0, 1200),
+              steps: stepsLog
+            }, null, 2)
+          };
+        }
+
+        if (choice === '__BLOCKED__') {
+          stepsLog.push({ step, action: 'blocked', target: goal, confidence });
+          return {
+            text: JSON.stringify({
+              status: 'BLOCKED',
+              url: snap?.url || '',
+              title: snap?.title || '',
+              steps: stepsLog
+            }, null, 2)
+          };
+        }
+
+        if (choice === '__SCROLL_DOWN__' || choice === '__SCROLL_UP__') {
+          const delta = choice === '__SCROLL_DOWN__' ? 600 : -600;
+          await cdp.evaluate(`window.scrollBy(0, ${delta})`);
+          stepsLog.push({ step, action: choice.toLowerCase().replace(/^__|__$/g, ''), target: `${delta}px`, confidence });
+        } else if (elByKey.has(choice)) {
+          const el = elByKey.get(choice);
+          const tag = String(el.tag || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea') {
+            const preset = findPresetText(el);
+            if (preset === null) {
+              return {
+                text: JSON.stringify({
+                  status: 'NEED_INPUT',
+                  element: { idx: el.idx, tag: el.tag, type: el.type || '', label: el.label || '' },
+                  url: snap?.url || '',
+                  title: snap?.title || '',
+                  steps: stepsLog
+                }, null, 2)
+              };
+            }
+            const typeRes = await cdp.type({ index: el.idx, text: preset });
+            if (!typeRes?.success) {
+              return {
+                text: JSON.stringify({
+                  status: 'ACTION_FAILED',
+                  error: typeRes?.message || 'type_failed',
+                  steps: stepsLog
+                }, null, 2)
+              };
+            }
+            stepsLog.push({ step, action: 'type', target: `[${el.idx}] ${el.label || el.tag}`, confidence });
+          } else {
+            const clickRes = await cdp.click({ index: el.idx });
+            if (!clickRes?.success) {
+              return {
+                text: JSON.stringify({
+                  status: 'ACTION_FAILED',
+                  error: clickRes?.message || 'click_failed',
+                  steps: stepsLog
+                }, null, 2)
+              };
+            }
+            stepsLog.push({ step, action: 'click', target: `[${el.idx}] ${el.label || el.tag}`, confidence });
+          }
+        } else {
+          return {
+            text: JSON.stringify({
+              status: 'BLOCKED',
+              reason: `Unknown choice: ${choice}`,
+              steps: stepsLog
+            }, null, 2)
+          };
+        }
+
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      const finalSnap = await cdp.snapshot('text').catch(() => ({}));
+      return {
+        text: JSON.stringify({
+          status: 'MAX_STEPS',
+          url: finalSnap?.url || '',
+          title: finalSnap?.title || '',
+          steps: stepsLog
+        }, null, 2)
+      };
     }
   }));
 

@@ -1,39 +1,107 @@
 /*
- * Native HarmonyOS UI Automation Tool (`ui`).
- * Wraps `uitest` and `uinput` with structured layout tree parsing, coordinate calculation,
- * and UTF-8 / Chinese-safe text entry.
+ * Unified Native HarmonyOS UI Automation Tool (`ui`).
+ * Tree-first perception with state reuse (zero redundant double-dump), direct-file CoreVision OCR
+ * fallback, RichEditor-safe Chinese text entry, local multi-step micro-plan execution (`run_sequence`),
+ * and zero-token local waiting (`wait_for_ui`).
  */
-import { BridgeController } from '../../common/BridgeController';
-import { ToolDefinition, ToolFunctionDefinition, ToolParameters, ToolProperty, ToolResult } from '../types';
-import { UiBounds, UiLayoutParser, UiNode, UiNodeQuery, UiTreeParseResult } from './UiLayoutParser';
-import { VisualAffordanceEngine } from './VisualAffordanceEngine';
-import { PhoneOcr, OcrRoiBounds } from '../ocr/PhoneOcr';
-import { AppKnowledgeBase } from '../knowledge/AppKnowledgeBase';
-import { CapsuleScreenRect, ThinkingCapsuleManager } from '../../window/ThinkingCapsuleManager';
-import { BrowserManager } from '../../browser/BrowserManager';
 import common from '@ohos.app.ability.common';
 import type Want from '@ohos.app.ability.Want';
 import { AbilityConstant, StartOptions } from '@kit.AbilityKit';
 import hilog from '@ohos.hilog';
+import { BridgeController } from '../../common/BridgeController';
+import { BrowserManager } from '../../browser/BrowserManager';
+import { CapsuleScreenRect, ThinkingCapsuleManager } from '../../window/ThinkingCapsuleManager';
+import { OcrRoiBounds, PhoneOcr } from '../ocr/PhoneOcr';
+import { ToolDefinition, ToolFunctionDefinition, ToolParameters, ToolProperty, ToolResult } from '../types';
+import { UiLayoutParser, UiNode, UiNodeQuery, UiTreeParseResult } from './UiLayoutParser';
+
+const LAYOUT_DUMP_PATH: string = '/data/local/tmp/sw_ui_layout.json';
+const TREE_CACHE_TTL_MS: number = 8000;
+const CAREFUL_BUNDLES: Set<string> = new Set<string>([
+  'com.tencent.wechat',
+  'com.xingin.xhs_hos',
+  'com.alipay.mobile.client',
+  'com.sankuai.hmeituan',
+  'com.taobao.taobao4hmos'
+]);
 
 export class UiTool {
-  private static readonly LAYOUT_DUMP_PATH = '/data/local/tmp/sw_ui_layout.json';
+  private static lastTree: UiTreeParseResult | null = null;
+  private static lastTreeMs: number = 0;
+  private static lastTreeBundle: string = '';
+  private static lastScreenW: number = 1256;
+  private static lastScreenH: number = 2760;
   private static lastActionMsByBundle: Map<string, number> = new Map();
-  private static injectedKnowledgeBundles: Set<string> = new Set();
+  private static mainAbilityCache: Map<string, string> = new Map();
+  private static supportsMergeFalse: boolean | null = null;
 
-  private static toOcrRoiBounds(bounds?: UiBounds): OcrRoiBounds | undefined {
-    if (!bounds) {
-      return undefined;
-    }
-    return {
-      left: bounds.left,
-      top: bounds.top,
-      right: bounds.right,
-      bottom: bounds.bottom
+  static getDefinition(): ToolDefinition {
+    const props: Record<string, ToolProperty> = {
+      'action': new ToolProperty(
+        'string',
+        'UI action: "dump_tree", "find_and_click", "click_point", "input_text", "run_sequence", "ocr", "wait_for_ui", "swipe", "back", "home", "launch_app", "list_apps", or "show_browser_overlay".'
+      ),
+      'bundle_name': new ToolProperty('string', 'Target bundle name to launch or isolate layout (e.g. "com.huawei.hmos.notepad").'),
+      'ability_name': new ToolProperty('string', 'Target UIAbility name for launch_app (auto-detected if omitted).'),
+      'clone_index': new ToolProperty('number', 'For launch_app when "选择打开方式" chooser appears: 0-based index (default 0).'),
+      'auto_select_clone': new ToolProperty('boolean', 'For launch_app: auto-select clone_index on "选择打开方式" chooser (default true).'),
+      'split_screen': new ToolProperty('boolean', 'For launch_app: launch in split-screen mode (default false).'),
+      'ref': new ToolProperty('string', 'Direct element tag from dump_tree / post-action state, e.g. "@4" or "4".'),
+      'text': new ToolProperty('string', 'Exact or preferred visible text/hint/description to match.'),
+      'contains_text': new ToolProperty('string', 'Case-insensitive substring match against text/hint/description/id.'),
+      'id': new ToolProperty('string', 'Component resource id to match.'),
+      'type': new ToolProperty('string', 'Component type filter (e.g. "Button", "TextInput", "RichEditor").'),
+      'index': new ToolProperty('number', '0-based match index when multiple elements match (default 0).'),
+      'clickable_only': new ToolProperty('boolean', 'For dump_tree: only return clickable nodes (default false).'),
+      'include_all': new ToolProperty('boolean', 'For dump_tree: include unlabeled container nodes (default false).'),
+      'limit': new ToolProperty('number', 'Max nodes or OCR lines to return (default 100 / 60).'),
+      'use_ocr': new ToolProperty('boolean', 'For dump_tree: also include CoreVision OCR lines (auto-activates when TreeQuality != full).'),
+      'x': new ToolProperty('number', 'Screen X coordinate (for click_point or input_text target).'),
+      'y': new ToolProperty('number', 'Screen Y coordinate (for click_point or input_text target).'),
+      'click_mode': new ToolProperty('string', 'Click variant: "click" (default), "double", or "long".'),
+      'content': new ToolProperty('string', 'UTF-8/Chinese text to type for input_text.'),
+      'clear_first': new ToolProperty('boolean', 'For input_text: clear existing field text before typing (default true).'),
+      'auto_send': new ToolProperty('boolean', 'For input_text: submit via Enter / Send button after typing (default false).'),
+      'direction': new ToolProperty('string', 'Swipe direction: "up", "down", "left", or "right".'),
+      'x1': new ToolProperty('number', 'Swipe start X.'),
+      'y1': new ToolProperty('number', 'Swipe start Y.'),
+      'x2': new ToolProperty('number', 'Swipe end X.'),
+      'y2': new ToolProperty('number', 'Swipe end Y.'),
+      'duration_ms': new ToolProperty('number', 'Swipe duration in ms (default 320, range 100-3000).'),
+      'until_text': new ToolProperty('string', 'For wait_for_ui: regex text to wait for locally via NPU OCR (omit to wait for screen settle).'),
+      'timeout_ms': new ToolProperty('number', 'For wait_for_ui: max wait duration in ms (default 25000, max 60000).'),
+      'poll_ms': new ToolProperty('number', 'For wait_for_ui: polling interval in ms (default 900, range 450-4000).'),
+      'skip_feedback': new ToolProperty('boolean', 'Skip post-action dumpLayout for fast consecutive actions (default false).'),
+      'steps': new ToolProperty('array', 'For run_sequence: ordered steps {op: "launch"|"tap"|"type"|"scroll"|"swipe"|"key"|"back"|"home"|"wait"|"assert", ...}.')
     };
+    return new ToolDefinition(new ToolFunctionDefinition(
+      'ui',
+      'Unified native HarmonyOS UI automation tool backed by uitest/uinput and on-device CoreVision OCR. Supports cached @ref clicks, RichEditor Chinese input, local multi-step run_sequence, and zero-token wait_for_ui.',
+      new ToolParameters(props, ['action'])
+    ));
   }
 
-  private static toOcrExcludeBounds(tree?: UiTreeParseResult): OcrRoiBounds[] {
+  private static fail(toolCallId: string, error: string, output: string = ''): ToolResult {
+    return { toolCallId: toolCallId, toolName: 'ui', output: output, error: error, isError: true };
+  }
+
+  private static ok(toolCallId: string, output: string): ToolResult {
+    return { toolCallId: toolCallId, toolName: 'ui', output: output, isError: false };
+  }
+
+  private static shellSingleQuote(value: string): string {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+
+  private static toOcrRoiBounds(tree?: UiTreeParseResult | null): OcrRoiBounds | undefined {
+    if (!tree || !tree.activeWindowBounds || !UiLayoutParser.isSplitScreenLayout(tree)) {
+      return undefined;
+    }
+    const b = tree.activeWindowBounds;
+    return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+  }
+
+  private static toOcrExcludeBounds(tree?: UiTreeParseResult | null): OcrRoiBounds[] {
     const out: OcrRoiBounds[] = [];
     if (tree && tree.overlayExcludeBounds && tree.overlayExcludeBounds.length > 0) {
       for (let i = 0; i < tree.overlayExcludeBounds.length; i++) {
@@ -42,7 +110,7 @@ export class UiTool {
       }
       return out;
     }
-    const cached = ThinkingCapsuleManager.getInstance().getExcludeBounds();
+    const cached: CapsuleScreenRect[] = ThinkingCapsuleManager.getInstance().getExcludeBounds();
     for (let i = 0; i < cached.length; i++) {
       const c = cached[i];
       out.push({ left: c.left, top: c.top, right: c.right, bottom: c.bottom });
@@ -61,155 +129,152 @@ export class UiTool {
     ThinkingCapsuleManager.getInstance().updateObservedOverlayBounds(rects);
   }
 
+  private static getFreshCachedTree(bundleName?: string, maxAgeMs: number = TREE_CACHE_TTL_MS): UiTreeParseResult | null {
+    if (!UiTool.lastTree) {
+      return null;
+    }
+    if (Date.now() - UiTool.lastTreeMs > maxAgeMs) {
+      return null;
+    }
+    const req = (bundleName ?? '').trim();
+    if (req.length > 0 && UiTool.lastTree.activeBundle !== req && !UiTool.lastTree.activeBundle.includes(req) &&
+      UiTool.lastTreeBundle !== req) {
+      return null;
+    }
+    return UiTool.lastTree;
+  }
+
+  private static invalidateTreeCache(): void {
+    UiTool.lastTree = null;
+    UiTool.lastTreeMs = 0;
+  }
+
+  private static async execDumpLayout(bundleName?: string): Promise<string> {
+    const reqBundle = (bundleName ?? '').trim();
+    const useBundleFallback = reqBundle.length > 0 && reqBundle !== 'com.ohos.sceneboard' && !reqBundle.includes('sceneboard');
+
+    if (UiTool.supportsMergeFalse === true) {
+      const cmd = `rm -f ${LAYOUT_DUMP_PATH} && uitest dumpLayout -m false -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && cat ${LAYOUT_DUMP_PATH}`;
+      const res = await BridgeController.getInstance().exec(cmd, '', 12);
+      if (res.ok && res.output.trim().length > 0) {
+        return res.output;
+      }
+      // Graceful fallback if -m false failed transiently
+      const fb = await BridgeController.getInstance().exec(
+        `rm -f ${LAYOUT_DUMP_PATH} && uitest dumpLayout -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && cat ${LAYOUT_DUMP_PATH}`,
+        '',
+        12
+      );
+      if (!fb.ok) {
+        throw new Error(fb.error.length > 0 ? fb.error : `uitest dumpLayout failed (exit ${fb.exitCode})`);
+      }
+      return fb.output;
+    }
+
+    if (UiTool.supportsMergeFalse === null) {
+      // Single-roundtrip probe: prefer `-m false` (disables PiP window merging & occlusion culling),
+      // automatically remembering ROM capability and falling back cleanly when unsupported.
+      const marker = '__SWAI_M_FALSE_OK__';
+      const fallbackCmd = useBundleFallback
+        ? `(uitest dumpLayout -b ${UiTool.shellSingleQuote(reqBundle)} -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && test -s ${LAYOUT_DUMP_PATH}) || uitest dumpLayout -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1`
+        : `uitest dumpLayout -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1`;
+      const probeCmd =
+        `rm -f ${LAYOUT_DUMP_PATH}; ` +
+        `if uitest dumpLayout -m false -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && test -s ${LAYOUT_DUMP_PATH}; then ` +
+        `echo '${marker}'; cat ${LAYOUT_DUMP_PATH}; ` +
+        `else ${fallbackCmd}; cat ${LAYOUT_DUMP_PATH}; fi`;
+      const res = await BridgeController.getInstance().exec(probeCmd, '', 12);
+      if (!res.ok) {
+        throw new Error(res.error.length > 0 ? res.error : `uitest dumpLayout failed (exit ${res.exitCode})`);
+      }
+      const trimmed = res.output.trimStart();
+      if (trimmed.startsWith(marker)) {
+        UiTool.supportsMergeFalse = true;
+        return trimmed.substring(marker.length).trimStart();
+      }
+      UiTool.supportsMergeFalse = false;
+      return res.output;
+    }
+
+    const legacyCmd = useBundleFallback
+      ? `rm -f ${LAYOUT_DUMP_PATH} && ((uitest dumpLayout -b ${UiTool.shellSingleQuote(reqBundle)} -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && test -s ${LAYOUT_DUMP_PATH}) || uitest dumpLayout -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1) && cat ${LAYOUT_DUMP_PATH}`
+      : `rm -f ${LAYOUT_DUMP_PATH} && uitest dumpLayout -p ${LAYOUT_DUMP_PATH} >/dev/null 2>&1 && cat ${LAYOUT_DUMP_PATH}`;
+    const res = await BridgeController.getInstance().exec(legacyCmd, '', 12);
+    if (!res.ok) {
+      throw new Error(res.error.length > 0 ? res.error : `uitest dumpLayout failed (exit ${res.exitCode})`);
+    }
+    return res.output;
+  }
+
+  private static async dumpAndParse(includeAll: boolean = false, bundleName?: string): Promise<UiTreeParseResult> {
+    const rawJson = await UiTool.execDumpLayout(bundleName);
+    const capsule = ThinkingCapsuleManager.getInstance();
+    const capsuleVisible = capsule.isCapsuleVisible();
+    const pipWindowId = capsule.getPiPWindowId();
+    const fullTree = UiLayoutParser.extractTree(rawJson, includeAll);
+    const filtered = UiLayoutParser.filterToTargetWindow(fullTree, bundleName, capsuleVisible, pipWindowId);
+    UiTool.syncOverlayBoundsFromTree(filtered);
+    if (!includeAll) {
+      UiTool.lastTree = filtered;
+      UiTool.lastTreeMs = Date.now();
+      UiTool.lastTreeBundle = (bundleName ?? '').trim();
+    }
+    if (filtered.screenWidth > 0 && filtered.screenHeight > 0) {
+      UiTool.lastScreenW = filtered.screenWidth;
+      UiTool.lastScreenH = filtered.screenHeight;
+    }
+    return filtered;
+  }
+
   private static async applyAppPace(bundleName?: string): Promise<void> {
     const target = (bundleName ?? '').trim();
-    if (target.length === 0 || !AppKnowledgeBase.isCarefulApp(target)) {
+    if (target.length === 0 || !CAREFUL_BUNDLES.has(target)) {
       return;
     }
     const now = Date.now();
     const lastMs = UiTool.lastActionMsByBundle.get(target) ?? 0;
-    const minGapMs = 450 + Math.floor(Math.random() * 400);
+    const minGapMs = 280 + Math.floor(Math.random() * 200);
     if (lastMs > 0 && now - lastMs < minGapMs) {
-      const waitMs = minGapMs - (now - lastMs);
-      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      await new Promise<void>((resolve) => setTimeout(resolve, minGapMs - (now - lastMs)));
     }
     UiTool.lastActionMsByBundle.set(target, Date.now());
   }
 
-  private static maybeBuildAppKnowledgeHint(bundleName?: string): string {
-    const target = (bundleName ?? '').trim();
-    if (target.length === 0 || UiTool.injectedKnowledgeBundles.has(target)) {
-      return '';
+  private static async resolveMainAbility(bundleName: string): Promise<string> {
+    const cached = UiTool.mainAbilityCache.get(bundleName);
+    if (cached && cached.length > 0) {
+      return cached;
     }
-    const profile = AppKnowledgeBase.findProfile(target);
-    if (!profile) {
-      return '';
-    }
-    UiTool.injectedKnowledgeBundles.add(target);
-    return `\n\n${AppKnowledgeBase.formatCompactHint(profile)}`;
-  }
-
-  static getDefinition(): ToolDefinition {
-    const props: Record<string, ToolProperty> = {
-      'action': new ToolProperty(
-        'string',
-        'UI action to perform: "dump_tree", "find_and_click", "click_point", "click_anchor", "input_text", "run_sequence", "ocr", "swipe", "back", "home", "launch_app", "list_apps", or "show_browser_overlay".'
-      ),
-      'use_ocr': new ToolProperty('boolean', 'For dump_tree or find_and_click: supplement or fallback to on-device CoreVision OCR when elements lack accessibility labels (default false, auto-activates on custom/canvas views).'),
-      'ref': new ToolProperty('string', 'Direct element reference tag from dump_tree, e.g. "@4" or "4". Eliminates text ambiguity completely.'),
-      'steps': new ToolProperty('array', 'For run_sequence: ordered list of steps to execute sequentially on device. Each item is an object: {op: "launch"|"tap"|"click_anchor"|"type"|"clear"|"scroll"|"swipe"|"key"|"back"|"wait"|"assert", ref?: string, target?: string, anchor?: string, text?: string, auto_send?: boolean, bundle_name?: string, direction?: string, when_text?: string, delay_ms?: number}.'),
-      'anchor': new ToolProperty('string', 'Visual semantic anchor to click directly: "search" (top-right magnifying glass), "back" (top-left arrow), "more" (top-right menu), "chat_input" (bottom message bar), "voice_toggle" (bottom keyboard/voice switch), or "send" (bottom send button).'),
-      'auto_send': new ToolProperty('boolean', 'For input_text: automatically click send button immediately after typing content (default false).'),
-      'bundle_name': new ToolProperty(
-        'string',
-        'Target bundle name (e.g. "com.huawei.hmos.notepad"). For dump_tree/find_and_click/input_text: isolates layout dump to this app only, bypassing any floating windows. For launch_app: package name to start.'
-      ),
-      'ability_name': new ToolProperty(
-        'string',
-        'Target UIAbility name for launch_app (default: "EntryAbility").'
-      ),
-      'clone_index': new ToolProperty(
-        'number',
-        'For launch_app when a "选择打开方式" app-clone chooser dialog appears (e.g. 微信 / 微信1): 0-based option index to auto-select (default: 0 = first/main app).'
-      ),
-      'auto_select_clone': new ToolProperty(
-        'boolean',
-        'For launch_app: automatically click clone_index (default 0, first app) if HarmonyOS shows "选择打开方式" dialog (default: true).'
-      ),
-      'split_screen': new ToolProperty(
-        'boolean',
-        'For launch_app: optional split-screen mode (default: false — opens target app full-screen and shows the background Thinking Capsule).'
-      ),
-      'text': new ToolProperty('string', 'Exact or preferred visible text/hint/description to match (for dump_tree filter, find_and_click, or locating input target).'),
-      'contains_text': new ToolProperty('string', 'Case-insensitive substring match against element text/hint/description/id.'),
-      'id': new ToolProperty('string', 'Component resource id (exact or substring) to match.'),
-      'type': new ToolProperty('string', 'Component type filter (e.g. "Button", "TextInput", "ListItem").'),
-      'index': new ToolProperty('number', '0-based match index (or node index when no text/id filter is provided). Default: 0.'),
-      'clickable_only': new ToolProperty('boolean', 'For dump_tree: only show clickable nodes (default false).'),
-      'include_all': new ToolProperty('boolean', 'For dump_tree: include unlabeled/non-interactive container nodes (default false).'),
-      'limit': new ToolProperty('number', 'For dump_tree: max nodes to return (default 100).'),
-      'x': new ToolProperty('number', 'Screen X coordinate (for click_point or input_text target focus).'),
-      'y': new ToolProperty('number', 'Screen Y coordinate (for click_point or input_text target focus).'),
-      'click_mode': new ToolProperty('string', 'Optional click variant for find_and_click / click_point: "click" (default), "double", or "long".'),
-      'content': new ToolProperty('string', 'Text string to type (supports Chinese/UTF-8 via uitest). Used by input_text.'),
-      'clear_first': new ToolProperty('boolean', 'For input_text: whether to clear existing text in the input box before typing new content (default true).'),
-      'direction': new ToolProperty('string', 'Swipe direction when using swipe without explicit coordinates: "up", "down", "left", or "right".'),
-      'x1': new ToolProperty('number', 'Swipe start X (if not using direction).'),
-      'y1': new ToolProperty('number', 'Swipe start Y (if not using direction).'),
-      'x2': new ToolProperty('number', 'Swipe end X (if not using direction).'),
-      'y2': new ToolProperty('number', 'Swipe end Y (if not using direction).'),
-      'duration_ms': new ToolProperty('number', 'Swipe duration in milliseconds (default 350, range 100-3000).')
-    };
-
-    const params = new ToolParameters(props, ['action']);
-    const func = new ToolFunctionDefinition(
-      'ui',
-      'High-level native HarmonyOS UI automation tool backed by uitest/uinput and in-process overlay management. Prefer this over raw bash commands: launches apps, yields floating overlays, dumps & filters visible elements with auto-calculated center coordinates, clicks by text/id, types Chinese text reliably, and handles directional swipes.',
-      params
-    );
-    return new ToolDefinition(func);
-  }
-
-  private static fail(toolCallId: string, error: string, output: string = ''): ToolResult {
-    return {
-      toolCallId: toolCallId,
-      toolName: 'ui',
-      output: output,
-      error: error,
-      isError: true
-    };
-  }
-
-  private static ok(toolCallId: string, output: string): ToolResult {
-    return {
-      toolCallId: toolCallId,
-      toolName: 'ui',
-      output: output,
-      isError: false
-    };
-  }
-
-  private static shellSingleQuote(value: string): string {
-    return `'${value.replace(/'/g, "'\\''")}'`;
-  }
-
-  private static async dumpAndParse(includeAll: boolean = false, bundleName?: string): Promise<UiTreeParseResult> {
-    // Note: Never pass '-b <bundle>' to uitest dumpLayout on HarmonyOS NEXT:
-    // In multi-window, split-screen, or floating window modes, uitest dumpLayout -b returns an empty root with 0 children!
-    // Instead, always dump the complete layout and isolate the target window cleanly in memory.
-    const cmd = `uitest dumpLayout -p ${UiTool.LAYOUT_DUMP_PATH} >/dev/null 2>&1 && cat ${UiTool.LAYOUT_DUMP_PATH}`;
-    const res = await BridgeController.getInstance().exec(cmd, '', 15);
-    if (!res.ok) {
-      throw new Error(res.error.length > 0 ? res.error : `uitest dumpLayout failed (exit ${res.exitCode})`);
-    }
-    const fullTree = UiLayoutParser.extractTree(res.output, includeAll);
-    const filtered = UiLayoutParser.filterToTargetWindow(fullTree, bundleName);
-    UiTool.syncOverlayBoundsFromTree(filtered);
-    return filtered;
+    try {
+      const cmd = `bm dump -n ${UiTool.shellSingleQuote(bundleName)} | grep -E '"(mainAbility|mainElementName)"' | head -n 2`;
+      const res = await BridgeController.getInstance().exec(cmd, '', 6);
+      if (res.ok && res.output) {
+        const m = res.output.match(/"(?:mainAbility|mainElementName)"\s*:\s*"([^"]+)"/);
+        if (m && m[1] && m[1].trim().length > 0) {
+          const resolved = m[1].trim();
+          UiTool.mainAbilityCache.set(bundleName, resolved);
+          return resolved;
+        }
+      }
+    } catch (_e) {}
+    return 'EntryAbility';
   }
 
   private static buildQuery(args: Record<string, Object>): UiNodeQuery {
-    const rawRef = args['ref'] !== undefined ? args['ref'] : undefined;
-    const query: UiNodeQuery = {
-      ref: rawRef !== undefined ? String(rawRef) : undefined,
+    return {
+      ref: args['ref'] !== undefined ? String(args['ref']) : undefined,
       text: typeof args['text'] === 'string' ? args['text'] as string : undefined,
       containsText: typeof args['contains_text'] === 'string' ? args['contains_text'] as string : undefined,
       id: typeof args['id'] === 'string' ? args['id'] as string : undefined,
       nodeType: typeof args['type'] === 'string' ? args['type'] as string : undefined,
       clickableOnly: typeof args['clickable_only'] === 'boolean' ? args['clickable_only'] as boolean : undefined
     };
-    return query;
   }
 
   private static async runUiClick(x: number, y: number, mode: string): Promise<string> {
     const rx = Math.round(x);
     const ry = Math.round(y);
-    let subCmd = 'click';
-    if (mode === 'double') {
-      subCmd = 'doubleClick';
-    } else if (mode === 'long') {
-      subCmd = 'longClick';
-    }
+    const subCmd = mode === 'double' ? 'doubleClick' : (mode === 'long' ? 'longClick' : 'click');
     const capsule = ThinkingCapsuleManager.getInstance();
     let hidCapsule = false;
     if (capsule.pointHitsCapsule(rx, ry, 18)) {
@@ -217,13 +282,13 @@ export class UiTool {
     }
     try {
       const cmd = (subCmd === 'click')
-        ? `uitest uiInput click ${rx} ${ry} >/dev/null 2>&1 || uinput -T -c ${rx} ${ry} >/dev/null 2>&1`
+        ? `uinput -T -c ${rx} ${ry} >/dev/null 2>&1 || uitest uiInput click ${rx} ${ry} >/dev/null 2>&1`
         : `uitest uiInput ${subCmd} ${rx} ${ry}`;
-      const res = await BridgeController.getInstance().exec(cmd, '', 10);
+      const res = await BridgeController.getInstance().exec(cmd, '', 8);
       if (!res.ok) {
         throw new Error(res.error.length > 0 ? res.error : `Command '${cmd}' failed (exit ${res.exitCode})`);
       }
-      return `${subCmd} at (${rx}, ${ry})${res.output.trim().length > 0 ? ': ' + res.output.trim() : ''}`;
+      return `${subCmd} at (${rx}, ${ry})`;
     } finally {
       if (hidCapsule) {
         capsule.restoreAfterTemporaryHide();
@@ -236,7 +301,6 @@ export class UiTool {
     if (action.length === 0) {
       return UiTool.fail(toolCallId, 'Parameter "action" is required');
     }
-
     try {
       switch (action) {
         case 'dump_tree':
@@ -245,30 +309,26 @@ export class UiTool {
           return await UiTool.handleFindAndClick(toolCallId, args);
         case 'click_point':
           return await UiTool.handleClickPoint(toolCallId, args);
-        case 'click_anchor':
-          return await UiTool.handleClickAnchor(toolCallId, args);
         case 'input_text':
           return await UiTool.handleInputText(toolCallId, args);
         case 'run_sequence':
           return await UiTool.handleRunSequence(toolCallId, args);
         case 'ocr':
           return await UiTool.handleOcr(toolCallId, args);
+        case 'wait_for_ui':
+          return await UiTool.handleWaitForUi(toolCallId, args);
         case 'swipe':
           return await UiTool.handleSwipe(toolCallId, args);
         case 'back':
-          return await UiTool.handleKeyEvent(toolCallId, 'Back', 2);
+          return await UiTool.handleKeyEvent(toolCallId, 'Back', 2, args['skip_feedback'] === true);
         case 'home':
-          return await UiTool.handleKeyEvent(toolCallId, 'Home', 1);
+          return await UiTool.handleKeyEvent(toolCallId, 'Home', 1, args['skip_feedback'] === true);
         case 'launch_app':
           return await UiTool.handleLaunchApp(toolCallId, args);
         case 'list_apps':
           return await UiTool.handleListApps(toolCallId, args);
         case 'show_browser_overlay':
-          try {
-            BrowserManager.getInstance().requestShowOverlay();
-          } catch (_e) {
-            // ignore
-          }
+          try { BrowserManager.getInstance().requestShowOverlay(); } catch (_e) {}
           return UiTool.ok(toolCallId, 'Browser view overlay activated and displayed.');
         default:
           return UiTool.fail(toolCallId, `Unknown ui action: ${action}`);
@@ -281,53 +341,49 @@ export class UiTool {
   private static async handleLaunchApp(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
     const rawBundle = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : '';
     if (rawBundle.length === 0) {
-      return UiTool.fail(toolCallId, 'launch_app requires non-empty "bundle_name" (e.g. "com.huawei.hmos.notepad").');
+      return UiTool.fail(toolCallId, 'launch_app requires non-empty "bundle_name".');
     }
-    const ability = typeof args['ability_name'] === 'string' && (args['ability_name'] as string).trim().length > 0
-      ? (args['ability_name'] as string).trim()
-      : 'EntryAbility';
-
+    const explicitAbility = typeof args['ability_name'] === 'string' ? (args['ability_name'] as string).trim() : '';
+    const ability = explicitAbility.length > 0 ? explicitAbility : await UiTool.resolveMainAbility(rawBundle);
     const wantSplitScreen = args['split_screen'] === true;
     const isExternalApp = rawBundle !== 'com.shuwei.shellbridge';
+
     if (isExternalApp && !wantSplitScreen) {
       const capsule = ThinkingCapsuleManager.getInstance();
       capsule.prepareForExternalApp(rawBundle);
-      // The PiP capsule can only be created while Swai's main window is still shown, so
-      // start it before the target app takes over the screen.
       await capsule.waitUntilCapsuleReadyForBackground();
     }
 
     let launched = false;
-    let launchModeNote = '';
     const abilityContext = AppStorage.get<common.UIAbilityContext>('abilityContext');
     if (abilityContext && isExternalApp) {
       try {
-        const want: Want = {
-          bundleName: rawBundle,
-          abilityName: ability
-        };
+        const want: Want = { bundleName: rawBundle, abilityName: ability };
         if (wantSplitScreen) {
           const options: StartOptions = {
             windowMode: AbilityConstant.WindowMode.WINDOW_MODE_SPLIT_SECONDARY,
             withAnimation: true
           };
           await abilityContext.startAbility(want, options);
-          launchModeNote = ' in split-screen mode';
         } else {
           await abilityContext.startAbility(want);
-          launchModeNote = ' in full-screen mode';
         }
         launched = true;
-        hilog.info(0x3201, 'UiTool', 'Successfully started %{public}s%{public}s', rawBundle, launchModeNote);
       } catch (startErr) {
-        hilog.warn(0x3201, 'UiTool', 'startAbility failed: %{public}s, using aa start fallback', JSON.stringify(startErr));
+        hilog.warn(0x3201, 'UiTool', 'startAbility failed: %{public}s, falling back to aa start', JSON.stringify(startErr));
       }
     }
 
     if (!launched) {
-      // HarmonyOS standard fallback: aa start -b <bundle> -a <ability> -u 100
-      const cmd = `aa start -b ${UiTool.shellSingleQuote(rawBundle)} -a ${UiTool.shellSingleQuote(ability)} -u 100`;
-      const res = await BridgeController.getInstance().exec(cmd, '', 15);
+      let cmd = `aa start -b ${UiTool.shellSingleQuote(rawBundle)} -a ${UiTool.shellSingleQuote(ability)} -u 100`;
+      let res = await BridgeController.getInstance().exec(cmd, '', 12);
+      if (!res.ok && explicitAbility === 'EntryAbility') {
+        const detected = await UiTool.resolveMainAbility(rawBundle);
+        if (detected !== ability) {
+          cmd = `aa start -b ${UiTool.shellSingleQuote(rawBundle)} -a ${UiTool.shellSingleQuote(detected)} -u 100`;
+          res = await BridgeController.getInstance().exec(cmd, '', 12);
+        }
+      }
       if (!res.ok) {
         return UiTool.fail(
           toolCallId,
@@ -337,156 +393,103 @@ export class UiTool {
       }
     }
 
+    // Single wait + single dump: checks clone chooser AND reuses the exact same tree as launch feedback!
+    await new Promise<void>((resolve) => setTimeout(resolve, 600));
     let autoSelectNote = '';
-    const autoSelectClone = args['auto_select_clone'] !== false;
-    if (autoSelectClone && isExternalApp) {
-      const cloneIdx = typeof args['clone_index'] === 'number' && Number.isFinite(args['clone_index'] as number)
-        ? Math.max(0, Math.round(args['clone_index'] as number))
-        : 0;
-      autoSelectNote = await UiTool.tryAutoSelectCloneChooser(rawBundle, cloneIdx);
-    }
+    let postTree: UiTreeParseResult | null = null;
+    try {
+      // Omit bundleName here so clone-chooser system dialogs under com.ohos.sceneboard are always visible.
+      const rawJson = await UiTool.execDumpLayout(undefined);
+      if (rawJson.trim().length > 0) {
+        const fullTree = UiLayoutParser.extractTree(rawJson, false);
+        const autoSelectClone = args['auto_select_clone'] !== false;
+        const hasChooser = isExternalApp && autoSelectClone && fullTree.nodes.some((n: UiNode) =>
+          n.text === '选择打开方式' || n.id.includes('AppSelectorExtensionAbility')
+        );
+        if (hasChooser) {
+          const cloneIdx = typeof args['clone_index'] === 'number' && Number.isFinite(args['clone_index'] as number)
+            ? Math.max(0, Math.round(args['clone_index'] as number))
+            : 0;
+          autoSelectNote = await UiTool.clickCloneChooserOption(fullTree, cloneIdx);
+          if (autoSelectNote.length > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 750));
+            postTree = await UiTool.dumpAndParse(false, rawBundle);
+          }
+        }
+        if (!postTree) {
+          const capsule = ThinkingCapsuleManager.getInstance();
+          const capsuleVisible = capsule.isCapsuleVisible();
+          const pipWindowId = capsule.getPiPWindowId();
+          postTree = UiLayoutParser.filterToTargetWindow(fullTree, rawBundle, capsuleVisible, pipWindowId);
+          UiTool.syncOverlayBoundsFromTree(postTree);
+          UiTool.lastTree = postTree;
+          UiTool.lastTreeMs = Date.now();
+          UiTool.lastTreeBundle = rawBundle;
+          if (postTree.screenWidth > 0 && postTree.screenHeight > 0) {
+            UiTool.lastScreenW = postTree.screenWidth;
+            UiTool.lastScreenH = postTree.screenHeight;
+          }
+        }
+      }
+    } catch (_e) {}
 
-    const feedback = await UiTool.getPostActionScreenFeedback(rawBundle);
-    const knowledgeHint = UiTool.maybeBuildAppKnowledgeHint(rawBundle);
-    return UiTool.ok(
-      toolCallId,
-      `Successfully launched application ${rawBundle} (${ability})${launchModeNote}${autoSelectNote}.${knowledgeHint}\n${feedback}`
-    );
+    const feedback = postTree ? UiTool.formatPostActionSummary(postTree, null) : '';
+    return UiTool.ok(toolCallId, `Launched ${rawBundle} (${ability})${autoSelectNote}.${feedback}`);
   }
 
-  private static async tryAutoSelectCloneChooser(targetBundle: string, cloneIndex: number): Promise<string> {
-    try {
-      await new Promise<void>((resolve) => setTimeout(resolve, 550));
-      const cmd = `uitest dumpLayout -p ${UiTool.LAYOUT_DUMP_PATH} >/dev/null 2>&1 && cat ${UiTool.LAYOUT_DUMP_PATH}`;
-      const res = await BridgeController.getInstance().exec(cmd, '', 12);
-      if (!res.ok || !res.output) {
-        return '';
-      }
-      const fullTree = UiLayoutParser.extractTree(res.output, false);
-      const hasChooser = fullTree.nodes.some(n =>
-        n.text === '选择打开方式' || n.id.includes('AppSelectorExtensionAbility')
-      );
-      if (!hasChooser && fullTree.nodes.some(n => n.bundleName === targetBundle)) {
-        return '';
-      }
-      if (!hasChooser) {
-        return '';
-      }
-
-      const chooserNode = fullTree.nodes.find(n => n.text === '选择打开方式') ||
-        fullTree.nodes.find(n => n.id.includes('AppSelectorExtensionAbility'));
-      const sheetWinId = chooserNode ? chooserNode.hostWindowId : '';
-      const minY = Math.round(fullTree.screenHeight * 0.45);
-      const minW = Math.round(fullTree.screenWidth * 0.4);
-
-      const candidates = fullTree.nodes.filter(n => {
-        if (!n.clickable) {
-          return false;
-        }
-        if (sheetWinId.length > 0 && n.hostWindowId !== sheetWinId) {
-          return false;
-        }
-        if (sheetWinId.length === 0 && n.bundleName !== 'com.ohos.sceneboard') {
-          return false;
-        }
-        if (n.bounds.cy < minY || n.bounds.width < minW || n.bounds.height < 80 || n.bounds.height > 420) {
-          return false;
-        }
-        const label = (n.text || n.description).trim();
-        if (label.length === 0 || label === '选择打开方式' || label === '取消' || label === '关闭') {
-          return false;
-        }
-        return n.type === 'Row' || n.type === 'ListItem' || n.type === 'Column' || n.type === 'Flex';
-      });
-
-      if (candidates.length === 0) {
-        return '';
-      }
-
-      candidates.sort((a, b) => a.bounds.top - b.bounds.top);
-      const pickedIdx = Math.max(0, Math.min(cloneIndex, candidates.length - 1));
-      const chosen = candidates[pickedIdx];
-      const chosenLabel = (chosen.text || chosen.description).trim();
-
-      await UiTool.runUiClick(chosen.bounds.cx, chosen.bounds.cy, 'click');
-      await new Promise<void>((resolve) => setTimeout(resolve, 900));
-      hilog.info(0x3201, 'UiTool', 'Auto-selected clone option #%{public}d "%{public}s" for %{public}s', pickedIdx + 1, chosenLabel, targetBundle);
-      return ` (auto-selected #${pickedIdx + 1} "${chosenLabel}" in 选择打开方式)`;
-    } catch (e) {
-      hilog.warn(0x3201, 'UiTool', 'tryAutoSelectCloneChooser failed: %{public}s', `${e}`);
-      return '';
-    }
+  private static async clickCloneChooserOption(fullTree: UiTreeParseResult, cloneIndex: number): Promise<string> {
+    const chooserNode = fullTree.nodes.find((n: UiNode) => n.text === '选择打开方式') ||
+      fullTree.nodes.find((n: UiNode) => n.id.includes('AppSelectorExtensionAbility'));
+    const sheetWinId = chooserNode ? chooserNode.hostWindowId : '';
+    const minY = Math.round(fullTree.screenHeight * 0.45);
+    const minW = Math.round(fullTree.screenWidth * 0.4);
+    const candidates = fullTree.nodes.filter((n: UiNode) => {
+      if (!n.clickable) return false;
+      if (sheetWinId.length > 0 && n.hostWindowId !== sheetWinId) return false;
+      if (sheetWinId.length === 0 && n.bundleName !== 'com.ohos.sceneboard') return false;
+      if (n.bounds.cy < minY || n.bounds.width < minW || n.bounds.height < 80 || n.bounds.height > 420) return false;
+      const label = (n.text || n.description).trim();
+      if (label.length === 0 || label === '选择打开方式' || label === '取消' || label === '关闭') return false;
+      return n.type === 'Row' || n.type === 'ListItem' || n.type === 'Column' || n.type === 'Flex';
+    });
+    if (candidates.length === 0) return '';
+    candidates.sort((a: UiNode, b: UiNode) => a.bounds.top - b.bounds.top);
+    const pickedIdx = Math.max(0, Math.min(cloneIndex, candidates.length - 1));
+    const chosen = candidates[pickedIdx];
+    await UiTool.runUiClick(chosen.bounds.cx, chosen.bounds.cy, 'click');
+    const chosenLabel = (chosen.text || chosen.description).trim();
+    return ` (auto-selected #${pickedIdx + 1} "${chosenLabel}")`;
   }
 
   private static async handleListApps(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
     const queryText = (typeof args['text'] === 'string'
       ? (args['text'] as string)
       : (typeof args['contains_text'] === 'string' ? (args['contains_text'] as string) : '')).trim().toLowerCase();
-
     const res = await BridgeController.getInstance().exec('bm dump -a', '', 15);
     if (!res.ok) {
       return UiTool.fail(toolCallId, res.error.length > 0 ? res.error : `bm dump -a failed (exit ${res.exitCode})`, res.output);
     }
-
     const bundles: string[] = [];
     const lines = (res.output || '').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const candidate = lines[i].trim();
-      if (candidate.length === 0 || candidate.endsWith(':') || candidate.includes(' ')) {
-        continue;
-      }
-      if (queryText.length > 0 && !candidate.toLowerCase().includes(queryText)) {
-        continue;
-      }
-      if (!bundles.includes(candidate)) {
-        bundles.push(candidate);
-      }
+      if (candidate.length === 0 || candidate.endsWith(':') || candidate.includes(' ')) continue;
+      if (queryText.length > 0 && !candidate.toLowerCase().includes(queryText)) continue;
+      if (!bundles.includes(candidate)) bundles.push(candidate);
     }
-
     if (bundles.length === 0) {
-      return UiTool.ok(
-        toolCallId,
-        queryText.length > 0
-          ? `No installed HarmonyOS bundle matched "${queryText}".`
-          : 'No installed bundles returned by bm dump -a.'
-      );
+      return UiTool.ok(toolCallId, queryText.length > 0 ? `No installed bundle matched "${queryText}".` : 'No installed bundles found.');
     }
-
-    const cap = bundles.length;
-    const outLines: string[] = [`Installed HarmonyOS Bundles (${bundles.length} matched${queryText ? ` for "${queryText}"` : ''}):`];
-
-    // Resolve mainAbility automatically when narrowed down to a small set (<= 5)
-    if (cap <= 5) {
-      for (let i = 0; i < cap; i++) {
-        const b = bundles[i];
-        let abilityInfo = '';
-        try {
-          const abRes = await BridgeController.getInstance().exec(
-            `bm dump -n ${UiTool.shellSingleQuote(b)} | grep -o '"mainAbility":"[^"]\\+"' | head -n 1`,
-            '',
-            8
-          );
-          if (abRes.ok && abRes.output) {
-            const m = abRes.output.match(/"mainAbility":"([^"]+)"/);
-            if (m && m[1]) {
-              abilityInfo = ` (mainAbility=${m[1]})`;
-            }
-          }
-        } catch (_e) {
-          // ignore
-        }
-        const profile = AppKnowledgeBase.findProfile(b);
-        const aliasTag = profile ? ` [${profile.displayName}]` : '';
-        outLines.push(`- ${b}${abilityInfo}${aliasTag}`);
-      }
-    } else {
-      for (let i = 0; i < cap; i++) {
-        const b = bundles[i];
-        const profile = AppKnowledgeBase.findProfile(b);
-        outLines.push(`- ${b}${profile ? ` [${profile.displayName}]` : ''}`);
+    const outLines: string[] = [`Installed Bundles (${bundles.length}):`];
+    for (let i = 0; i < bundles.length; i++) {
+      const b = bundles[i];
+      if (bundles.length <= 5) {
+        const ab = await UiTool.resolveMainAbility(b);
+        outLines.push(`- ${b} (mainAbility=${ab})`);
+      } else {
+        outLines.push(`- ${b}`);
       }
     }
-
     return UiTool.ok(toolCallId, outLines.join('\n'));
   }
 
@@ -496,67 +499,53 @@ export class UiTool {
     const rawLimit = typeof args['limit'] === 'number' ? Math.round(args['limit'] as number) : 100;
     const limit = Math.max(1, Math.min(300, rawLimit));
     const tree = await UiTool.dumpAndParse(includeAll, bundleName);
-    const query = UiTool.buildQuery(args);
-    const matched = UiLayoutParser.filterNodes(tree.nodes, query);
+    const matched = UiLayoutParser.filterNodes(tree.nodes, UiTool.buildQuery(args));
     let summary = UiLayoutParser.formatSummary(tree, matched, limit);
-
-    const targetBundle = tree.activeBundle || bundleName;
-    summary += UiTool.maybeBuildAppKnowledgeHint(targetBundle);
 
     if (args['use_ocr'] === true ||
       tree.treeQuality !== 'full' ||
       (matched.length < 3 && args['text'] === undefined && args['contains_text'] === undefined)) {
       try {
-        const ocrRes = await PhoneOcr.recognizeScreen(
-          UiTool.toOcrRoiBounds(tree.activeWindowBounds),
-          UiTool.toOcrExcludeBounds(tree)
-        );
+        const ocrRes = await PhoneOcr.recognizeScreen(UiTool.toOcrRoiBounds(tree), UiTool.toOcrExcludeBounds(tree));
         if (ocrRes.ok && ocrRes.lines.length > 0) {
-          summary += `\n\n${PhoneOcr.formatSummary(ocrRes, 30)}`;
+          summary += `\n\n${PhoneOcr.formatSummary(ocrRes, 35)}`;
         }
-      } catch (_e) {
-        // ignore
-      }
+      } catch (_e) {}
     }
     return UiTool.ok(toolCallId, summary);
   }
 
   private static selectMatchedNode(tree: UiTreeParseResult, args: Record<string, Object>): UiNode | null {
-    // 0. Direct ref lookup takes immediate highest precedence (@N or N)
     if (args['ref'] !== undefined && args['ref'] !== null) {
-      const rawRef = String(args['ref']).trim().replace(/^@/, '');
-      const refIdx = parseInt(rawRef, 10);
+      const refIdx = parseInt(String(args['ref']).trim().replace(/^@/, ''), 10);
       if (Number.isFinite(refIdx)) {
-        const directNode = tree.nodes.find(n => n.index === refIdx);
-        if (directNode) {
-          return directNode;
-        }
+        const directNode = tree.nodes.find((n: UiNode) => n.index === refIdx);
+        if (directNode) return directNode;
       }
     }
 
     const query = UiTool.buildQuery(args);
-    const hasFilter = (query.text && query.text.trim().length > 0) ||
+    const hasFilter = Boolean(
+      (query.text && query.text.trim().length > 0) ||
       (query.containsText && query.containsText.trim().length > 0) ||
       (query.id && query.id.trim().length > 0) ||
-      (query.nodeType && query.nodeType.trim().length > 0);
+      (query.nodeType && query.nodeType.trim().length > 0)
+    );
     const index = typeof args['index'] === 'number' && Number.isFinite(args['index'] as number)
       ? Math.max(0, Math.round(args['index'] as number))
       : 0;
 
     if (!hasFilter) {
-      if (args['index'] === undefined) {
-        return null;
-      }
+      if (args['index'] === undefined) return null;
       return index < tree.nodes.length ? tree.nodes[index] : null;
     }
+
     const matched = UiLayoutParser.filterNodes(tree.nodes, query);
     if (matched.length > 0) {
-      // Prioritize non-input nodes (Text, ListItem, Button) over text inputs (TextInput, SearchField)
-      // so searching for a name does NOT accidentally click the search box holding that name!
       if (!query.nodeType || !query.nodeType.toLowerCase().includes('textinput')) {
-        matched.sort((a, b) => {
-          const aIsInput = a.type === 'TextInput' || a.type === 'TextArea' || a.type === 'SearchField';
-          const bIsInput = b.type === 'TextInput' || b.type === 'TextArea' || b.type === 'SearchField';
+        matched.sort((a: UiNode, b: UiNode) => {
+          const aIsInput = a.type === 'TextInput' || a.type === 'TextArea' || a.type === 'SearchField' || a.type === 'RichEditor';
+          const bIsInput = b.type === 'TextInput' || b.type === 'TextArea' || b.type === 'SearchField' || b.type === 'RichEditor';
           if (aIsInput && !bIsInput) return 1;
           if (!aIsInput && bIsInput) return -1;
           return 0;
@@ -566,206 +555,77 @@ export class UiTool {
         return matched[index];
       }
     }
-
-    // --- Smart Semantic Fallbacks using VisualAffordanceEngine ---
-    const rawTargetText = (query.text || query.containsText || '').trim().toLowerCase();
-
-    if (rawTargetText.includes('搜索') || rawTargetText.includes('search')) {
-      const resolved = VisualAffordanceEngine.resolveAnchor(tree, 'search');
-      if (resolved && resolved.matchedNode) {
-        return resolved.matchedNode;
-      }
-      if (resolved) {
-        return {
-          index: -1,
-          text: '搜索(VisualAnchor)',
-          hint: '',
-          description: '搜索',
-          id: '',
-          type: 'VisualAnchor',
-          bundleName: tree.activeBundle || '',
-          abilityName: '',
-          pagePath: tree.activePagePath || '',
-          hostWindowId: '',
-          bounds: {
-            left: resolved.x - 40,
-            top: resolved.y - 40,
-            right: resolved.x + 40,
-            bottom: resolved.y + 40,
-            width: 80,
-            height: 80,
-            cx: resolved.x,
-            cy: resolved.y,
-            raw: `[${resolved.x - 40},${resolved.y - 40}][${resolved.x + 40},${resolved.y + 40}]`
-          },
-          clickable: true,
-          scrollable: false,
-          enabled: true,
-          visible: true,
-          focused: false,
-          selected: false,
-          checked: false,
-          longClickable: false,
-          depth: 5
-        };
-      }
-    }
-
-    if (rawTargetText.includes('返回') || rawTargetText.includes('back')) {
-      const resolved = VisualAffordanceEngine.resolveAnchor(tree, 'back');
-      if (resolved && resolved.matchedNode) {
-        return resolved.matchedNode;
-      }
-      if (resolved) {
-        return {
-          index: -1,
-          text: '返回(VisualAnchor)',
-          hint: '',
-          description: '返回',
-          id: '',
-          type: 'VisualAnchor',
-          bundleName: tree.activeBundle || '',
-          abilityName: '',
-          pagePath: tree.activePagePath || '',
-          hostWindowId: '',
-          bounds: {
-            left: resolved.x - 40,
-            top: resolved.y - 40,
-            right: resolved.x + 40,
-            bottom: resolved.y + 40,
-            width: 80,
-            height: 80,
-            cx: resolved.x,
-            cy: resolved.y,
-            raw: `[${resolved.x - 40},${resolved.y - 40}][${resolved.x + 40},${resolved.y + 40}]`
-          },
-          clickable: true,
-          scrollable: false,
-          enabled: true,
-          visible: true,
-          focused: false,
-          selected: false,
-          checked: false,
-          longClickable: false,
-          depth: 5
-        };
-      }
-    }
-
-    // 3. Relaxed Substring Search (e.g. contact name with suffix/prefix)
-    if (rawTargetText.length >= 2) {
-      const relaxedMatch = tree.nodes.find(n =>
-        n.text.toLowerCase().includes(rawTargetText) ||
-        n.description.toLowerCase().includes(rawTargetText) ||
-        n.hint.toLowerCase().includes(rawTargetText)
-      );
-      if (relaxedMatch) {
-        return relaxedMatch;
-      }
-    }
-
     return null;
   }
 
   private static async handleFindAndClick(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
-    const tree = await UiTool.dumpAndParse(false, bundleName);
-    const target = UiTool.selectMatchedNode(tree, args);
-    if (target === null) {
-      const query = UiTool.buildQuery(args);
-      const hasAnyFilter = Boolean(args['ref'] !== undefined || query.text || query.containsText || query.id || query.nodeType || args['index'] !== undefined);
-      if (!hasAnyFilter) {
-        return UiTool.fail(toolCallId, 'find_and_click requires at least one selector: ref, text, contains_text, id, type, or index.');
-      }
-      // On-Device Hardware OCR Fallback:
-      // If accessibility tree is incomplete (custom Canvas, Flutter, Unity, or graphic buttons),
-      // search for the text via CoreVisionKit OCR and click its exact visual center!
+    const query = UiTool.buildQuery(args);
+    const hasAnyFilter = Boolean(
+      args['ref'] !== undefined || query.text || query.containsText || query.id || query.nodeType || args['index'] !== undefined
+    );
+    if (!hasAnyFilter) {
+      return UiTool.fail(toolCallId, 'find_and_click requires at least one selector: ref, text, contains_text, id, type, or index.');
+    }
+
+    // State reuse: use cached tree for @ref (prevents index drift AND skips 1.2s pre-dump!) or fresh selectors.
+    let tree: UiTreeParseResult | null = args['fresh'] === true ? null : UiTool.getFreshCachedTree(bundleName);
+    let target: UiNode | null = tree ? UiTool.selectMatchedNode(tree, args) : null;
+    if (!target) {
+      tree = await UiTool.dumpAndParse(false, bundleName);
+      target = UiTool.selectMatchedNode(tree, args);
+    }
+
+    const mode = typeof args['click_mode'] === 'string' ? args['click_mode'] as string : 'click';
+    const skipFeedback = args['skip_feedback'] === true;
+
+    if (target === null && tree) {
+      // Direct-file CoreVision OCR fallback when target text isn't exposed in the accessibility tree
       const queryText = (query.text || query.containsText || '').trim().toLowerCase();
       if (queryText.length > 0) {
         try {
-          const ocrRes = await PhoneOcr.recognizeScreen(
-          UiTool.toOcrRoiBounds(tree.activeWindowBounds),
-          UiTool.toOcrExcludeBounds(tree)
-        );
+          const ocrRes = await PhoneOcr.recognizeScreen(UiTool.toOcrRoiBounds(tree), UiTool.toOcrExcludeBounds(tree));
           if (ocrRes.ok && ocrRes.lines.length > 0) {
-            const matchedLine = ocrRes.lines.find(l => l.text.toLowerCase().includes(queryText));
+            const matchedLine = ocrRes.lines.find((l) => l.text.toLowerCase().includes(queryText));
             if (matchedLine) {
               await UiTool.applyAppPace(tree.activeBundle || bundleName);
-              const mode = typeof args['click_mode'] === 'string' ? args['click_mode'] as string : 'click';
               const clickMsg = await UiTool.runUiClick(matchedLine.cx, matchedLine.cy, mode);
-              const feedback = await UiTool.getPostActionScreenFeedback(tree.activeBundle || bundleName, tree);
+              let feedback = '';
+              if (skipFeedback) {
+                UiTool.invalidateTreeCache();
+              } else {
+                feedback = await UiTool.capturePostActionFeedback(tree.activeBundle || bundleName, tree);
+              }
               return UiTool.ok(
                 toolCallId,
-                `[CoreVision OCR Match] Clicked text "${matchedLine.text}" at (${matchedLine.cx}, ${matchedLine.cy}) bounds=[${matchedLine.left},${matchedLine.top}][${matchedLine.right},${matchedLine.bottom}] -> ${clickMsg}${feedback}`
+                `[OCR Match] Clicked "${matchedLine.text}" at (${matchedLine.cx},${matchedLine.cy}) -> ${clickMsg}${feedback}`
               );
             }
           }
-        } catch (_ocrErr) {
-          // ignore
-        }
+        } catch (_e) {}
       }
+      const preview = UiLayoutParser.formatSummary(tree, UiLayoutParser.filterNodes(tree.nodes, { clickableOnly: true }), 30);
+      return UiTool.fail(toolCallId, 'No matching UI element found for find_and_click.', preview);
+    }
 
-      const clickablePreview = UiLayoutParser.formatSummary(
-        tree,
-        UiLayoutParser.filterNodes(tree.nodes, { clickableOnly: true }),
-        20
-      );
-      return UiTool.fail(
-        toolCallId,
-        'No matching UI element found for find_and_click.' + (bundleName ? ` (filtered to bundle: ${bundleName})` : ''),
-        clickablePreview
-      );
+    if (!target || !tree) {
+      return UiTool.fail(toolCallId, 'No matching UI element found.');
     }
 
     await UiTool.applyAppPace(target.bundleName || tree.activeBundle || bundleName);
-    const mode = typeof args['click_mode'] === 'string' ? args['click_mode'] as string : 'click';
-    const isSendAction = target.text === '发送' || target.description === '发送';
     const clickMsg = await UiTool.runUiClick(target.bounds.cx, target.bounds.cy, mode);
-
-    if (isSendAction) {
-      // Dual-guarantee for chat Send buttons: inject hardware touch + soft keyboard Enter key
-      // Ensures the message commits even if accessibility focus was held by the virtual keyboard
+    if (target.text === '发送' || target.description === '发送') {
       try {
-        await BridgeController.getInstance().exec(
-          `uitest uiInput click ${target.bounds.cx} ${target.bounds.cy} >/dev/null 2>&1; uitest uiInput keyEvent 2054 >/dev/null 2>&1`,
-          '',
-          5
-        );
-      } catch (_e) {
-        // ignore
-      }
+        await BridgeController.getInstance().exec('uitest uiInput keyEvent 2054 >/dev/null 2>&1', '', 4);
+      } catch (_e) {}
     }
-
-    const feedback = await UiTool.getPostActionScreenFeedback(target.bundleName || tree.activeBundle || bundleName, tree);
-    return UiTool.ok(
-      toolCallId,
-      `Clicked matched node -> ${clickMsg}\nElement: ${UiLayoutParser.formatNodeLine(target)}${feedback}`
-    );
-  }
-
-  private static async handleClickAnchor(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
-    const anchor = (typeof args['anchor'] === 'string' ? args['anchor'] as string : '').trim();
-    if (anchor.length === 0) {
-      return UiTool.fail(toolCallId, 'click_anchor requires non-empty "anchor" string (e.g. "search", "back", "more", "chat_input", "voice_toggle", "send").');
+    let feedback = '';
+    if (skipFeedback) {
+      UiTool.invalidateTreeCache();
+    } else {
+      feedback = await UiTool.capturePostActionFeedback(target.bundleName || tree.activeBundle || bundleName, tree);
     }
-    const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
-    const tree = await UiTool.dumpAndParse(false, bundleName);
-    const resolved = VisualAffordanceEngine.resolveAnchor(tree, anchor, tree.activeBundle || bundleName);
-    if (!resolved) {
-      return UiTool.fail(toolCallId, `Unable to resolve visual anchor "${anchor}" on current screen.`);
-    }
-    await UiTool.applyAppPace(tree.activeBundle || bundleName);
-    const mode = typeof args['click_mode'] === 'string' ? args['click_mode'] as string : 'click';
-    const clickMsg = await UiTool.runUiClick(resolved.x, resolved.y, mode);
-    if (anchor.includes('send') || anchor.includes('发送')) {
-      try {
-        await BridgeController.getInstance().exec('uitest uiInput keyEvent 2054 >/dev/null 2>&1', '', 3);
-      } catch (_e) {
-        // ignore
-      }
-    }
-    const feedback = await UiTool.getPostActionScreenFeedback(tree.activeBundle || bundleName, tree);
-    return UiTool.ok(toolCallId, `[Visual Affordance] ${resolved.label} -> ${clickMsg}${feedback}`);
+    return UiTool.ok(toolCallId, `Clicked -> ${clickMsg}\nElement: ${UiLayoutParser.formatNodeLine(target)}${feedback}`);
   }
 
   private static async handleClickPoint(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
@@ -775,18 +635,23 @@ export class UiTool {
       return UiTool.fail(toolCallId, 'click_point requires numeric x and y coordinates.');
     }
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
-    let beforeTree: UiTreeParseResult | null = null;
-    try {
-      beforeTree = await UiTool.dumpAndParse(false, bundleName);
-    } catch (_e) {
-      // ignore
-    }
-    const activePkg = (beforeTree && beforeTree.activeBundle) ? beforeTree.activeBundle : bundleName;
-    await UiTool.applyAppPace(activePkg);
+    const beforeTree = UiTool.getFreshCachedTree(bundleName);
+    await UiTool.applyAppPace(bundleName);
     const mode = typeof args['click_mode'] === 'string' ? args['click_mode'] as string : 'click';
     const clickMsg = await UiTool.runUiClick(x, y, mode);
-    const feedback = await UiTool.getPostActionScreenFeedback(activePkg, beforeTree);
+    if (args['skip_feedback'] === true) {
+      UiTool.invalidateTreeCache();
+      return UiTool.ok(toolCallId, clickMsg);
+    }
+    const feedback = await UiTool.capturePostActionFeedback(bundleName, beforeTree);
     return UiTool.ok(toolCallId, `${clickMsg}${feedback}`);
+  }
+
+  private static findEditableNode(nodes: UiNode[]): UiNode | undefined {
+    return nodes.find((n: UiNode) =>
+      n.type === 'TextInput' || n.type === 'TextArea' || n.type === 'SearchField' || n.type === 'RichEditor' ||
+      n.id.toLowerCase().includes('editor') || n.hint.length > 0
+    );
   }
 
   private static async handleInputText(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
@@ -799,94 +664,32 @@ export class UiTool {
 
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
     let targetX: number | undefined = typeof args['x'] === 'number' && Number.isFinite(args['x'] as number)
-      ? Math.round(args['x'] as number)
-      : undefined;
+      ? Math.round(args['x'] as number) : undefined;
     let targetY: number | undefined = typeof args['y'] === 'number' && Number.isFinite(args['y'] as number)
-      ? Math.round(args['y'] as number)
-      : undefined;
+      ? Math.round(args['y'] as number) : undefined;
     let matchedSummary = '';
-    let beforeTree: UiTreeParseResult | null = null;
+    let beforeTree: UiTreeParseResult | null = UiTool.getFreshCachedTree(bundleName);
 
-    // Allow focusing an element by selector (text/contains_text/id/type) if x,y weren't passed directly
     if (targetX === undefined || targetY === undefined) {
-      const hasSelector = args['ref'] !== undefined ||
-        typeof args['id'] === 'string' ||
-        typeof args['contains_text'] === 'string' ||
-        typeof args['type'] === 'string' ||
+      const hasSelector = args['ref'] !== undefined || typeof args['id'] === 'string' ||
+        typeof args['contains_text'] === 'string' || typeof args['type'] === 'string' ||
         (typeof args['content'] === 'string' && typeof args['text'] === 'string');
 
-      beforeTree = await UiTool.dumpAndParse(false, bundleName);
-      const tree = beforeTree;
-
-      if (hasSelector) {
-        const node = UiTool.selectMatchedNode(tree, args);
-        if (node !== null) {
-          targetX = node.bounds.cx;
-          targetY = node.bounds.cy;
-          matchedSummary = ` into ${UiLayoutParser.formatNodeLine(node)}`;
-        }
+      if (!beforeTree) {
+        beforeTree = await UiTool.dumpAndParse(false, bundleName);
       }
-
-      // If still no target coordinates, automatically inspect for voice-input mode or editable fields
-      if (targetX === undefined || targetY === undefined) {
-        const voiceNode = tree.nodes.find(n => n.text === '按住 说话' || n.text.includes('按住说话'));
-        if (voiceNode) {
-          // WeChat voice mode detected: switch to keyboard text input by clicking the icon to the left of "按住 说话"
-          const switchNode = tree.nodes.find(n =>
-            n.bounds.cy >= voiceNode.bounds.top - 80 &&
-            n.bounds.cy <= voiceNode.bounds.bottom + 80 &&
-            n.bounds.cx < voiceNode.bounds.left &&
-            n.clickable
-          );
-          const switchX = switchNode ? switchNode.bounds.cx : Math.max(30, Math.round(voiceNode.bounds.left / 2));
-          const switchY = switchNode ? switchNode.bounds.cy : voiceNode.bounds.cy;
-
-          await UiTool.runUiClick(switchX, switchY, 'click');
-          // Brief pause for UI transition to text mode
-          await new Promise<void>((resolve) => setTimeout(resolve, 350));
-
-          const newTree = await UiTool.dumpAndParse(false, bundleName);
-          const inputNode = newTree.nodes.find(n =>
-            n.type === 'TextInput' ||
-            n.type === 'TextArea' ||
-            n.type === 'SearchField' ||
-            n.type === 'RichEditor' ||
-            n.text.includes('发送消息') ||
-            n.hint.includes('发送消息') ||
-            (n.bounds.cy >= voiceNode.bounds.top - 80 && n.clickable && n.bounds.cx > 150)
-          );
-          if (inputNode) {
-            targetX = inputNode.bounds.cx;
-            targetY = inputNode.bounds.cy;
-            matchedSummary = ` (switched from voice mode into ${UiLayoutParser.formatNodeLine(inputNode)})`;
-          } else {
-            targetX = voiceNode.bounds.cx;
-            targetY = voiceNode.bounds.cy;
-          }
-        } else {
-          // Auto-focus standard editable text field if present
-          const inputNode = tree.nodes.find(n =>
-            n.type === 'TextInput' ||
-            n.type === 'TextArea' ||
-            n.type === 'SearchField' ||
-            n.type === 'RichEditor' ||
-            n.id.toLowerCase().includes('editor') ||
-            (n.hint && n.hint.length > 0)
-          );
-          if (inputNode) {
-            targetX = inputNode.bounds.cx;
-            targetY = inputNode.bounds.cy;
-            matchedSummary = ` into auto-detected ${UiLayoutParser.formatNodeLine(inputNode)}`;
-          } else {
-            // Visual Affordance Fallback for bottom chat input area
-            const resolvedAnchor = VisualAffordanceEngine.resolveAnchor(tree, 'chat_input', bundleName);
-            if (resolvedAnchor) {
-              targetX = resolvedAnchor.x;
-              targetY = resolvedAnchor.y;
-              matchedSummary = ` into ${resolvedAnchor.label}`;
-            }
-          }
-        }
+      let chosen: UiNode | null = hasSelector ? UiTool.selectMatchedNode(beforeTree, args) : null;
+      if (!chosen && !hasSelector) {
+        chosen = UiTool.findEditableNode(beforeTree.nodes) ?? null;
+      }
+      if (!chosen) {
+        beforeTree = await UiTool.dumpAndParse(false, bundleName);
+        chosen = hasSelector ? UiTool.selectMatchedNode(beforeTree, args) : (UiTool.findEditableNode(beforeTree.nodes) ?? null);
+      }
+      if (chosen) {
+        targetX = chosen.bounds.cx;
+        targetY = chosen.bounds.cy;
+        matchedSummary = ` into ${UiLayoutParser.formatNodeLine(chosen)}`;
       }
     }
 
@@ -894,67 +697,53 @@ export class UiTool {
     await UiTool.applyAppPace(activePkg);
 
     const clearFirst = args['clear_first'] !== false;
-    if (clearFirst && targetX !== undefined && targetY !== undefined) {
-      try {
-        // Focus the input field first
-        await UiTool.runUiClick(targetX, targetY, 'click');
-        await new Promise<void>((resolve) => setTimeout(resolve, 150));
-        // Clear existing draft via Ctrl+A then Backspace
-        const clearCmd =
-          `uitest uiInput keyEvent 2072 2017 >/dev/null 2>&1; ` +
-          `uitest uiInput keyEvent 2055 >/dev/null 2>&1`;
-        await BridgeController.getInstance().exec(clearCmd, '', 5);
-        await new Promise<void>((resolve) => setTimeout(resolve, 120));
-      } catch (_e) {
-        // ignore
-      }
-    }
-
     const sanitizedText = content.replace(/\r?\n/g, ' ');
     const quoted = UiTool.shellSingleQuote(sanitizedText);
-    const cmd = (targetX !== undefined && targetY !== undefined)
-      ? `uitest uiInput inputText ${targetX} ${targetY} ${quoted}`
-      : `uitest uiInput text ${quoted}`;
-
-    const res = await BridgeController.getInstance().exec(cmd, '', 15);
-    if (!res.ok) {
-      return UiTool.fail(
-        toolCallId,
-        res.error.length > 0 ? res.error : `uitest input failed (exit ${res.exitCode})`,
-        res.output
-      );
+    const cmds: string[] = [];
+    if (clearFirst && targetX !== undefined && targetY !== undefined) {
+      cmds.push(`uinput -T -c ${targetX} ${targetY} >/dev/null 2>&1`);
+      cmds.push(`uitest uiInput keyEvent 2072 2017 >/dev/null 2>&1 && uitest uiInput keyEvent 2055 >/dev/null 2>&1`);
     }
+    if (targetX !== undefined && targetY !== undefined) {
+      cmds.push(`uitest uiInput inputText ${targetX} ${targetY} ${quoted}`);
+    } else {
+      cmds.push(`uitest uiInput text ${quoted}`);
+    }
+    if (args['auto_send'] === true) {
+      cmds.push(`uitest uiInput keyEvent 2054 >/dev/null 2>&1`);
+    }
+
+    const res = await BridgeController.getInstance().exec(cmds.join(' && '), '', 15);
+    if (!res.ok) {
+      return UiTool.fail(toolCallId, res.error.length > 0 ? res.error : `uitest input failed (exit ${res.exitCode})`, res.output);
+    }
+
     let autoSendMsg = '';
     if (args['auto_send'] === true) {
       await new Promise<void>((resolve) => setTimeout(resolve, 250));
       try {
-        await BridgeController.getInstance().exec('uitest uiInput keyEvent 2054 >/dev/null 2>&1', '', 3);
-      } catch (_e) {
-        // ignore
-      }
-      try {
         const postTree = await UiTool.dumpAndParse(false, bundleName);
-        const sendAnchor = VisualAffordanceEngine.resolveAnchor(postTree, 'send', bundleName);
-        if (sendAnchor) {
-          await UiTool.runUiClick(sendAnchor.x, sendAnchor.y, 'click');
-          autoSendMsg = ` -> [Auto-Sent via ${sendAnchor.label}]`;
+        const sendNode = postTree.nodes.find((n: UiNode) => n.text === '发送' || n.description === '发送');
+        if (sendNode) {
+          await UiTool.runUiClick(sendNode.bounds.cx, sendNode.bounds.cy, 'click');
+          autoSendMsg = ` -> clicked "发送"`;
         }
-      } catch (_e) {
-        // ignore
-      }
+      } catch (_e) {}
     }
 
-    const coordInfo = (targetX !== undefined && targetY !== undefined) ? ` at (${targetX}, ${targetY})` : ' into focused field';
-    const feedback = await UiTool.getPostActionScreenFeedback(bundleName, beforeTree);
+    const coordInfo = (targetX !== undefined && targetY !== undefined) ? ` at (${targetX},${targetY})` : ' into focused field';
+    if (args['skip_feedback'] === true) {
+      UiTool.invalidateTreeCache();
+      return UiTool.ok(toolCallId, `Typed ${sanitizedText.length} chars${coordInfo}${matchedSummary}${autoSendMsg}`);
+    }
+    const feedback = await UiTool.capturePostActionFeedback(bundleName, beforeTree);
     return UiTool.ok(toolCallId, `Typed ${sanitizedText.length} chars${coordInfo}${matchedSummary}${autoSendMsg}${feedback}`);
   }
 
   private static async handleSwipe(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
-    const rawDuration = typeof args['duration_ms'] === 'number' && Number.isFinite(args['duration_ms'] as number)
-      ? Math.round(args['duration_ms'] as number)
-      : 350;
-    const durationMs = Math.max(100, Math.min(3000, rawDuration));
-
+    const rawDur = typeof args['duration_ms'] === 'number' && Number.isFinite(args['duration_ms'] as number)
+      ? Math.round(args['duration_ms'] as number) : 320;
+    const durationMs = Math.max(100, Math.min(3000, rawDur));
     let x1 = typeof args['x1'] === 'number' ? Math.round(args['x1'] as number) : -1;
     let y1 = typeof args['y1'] === 'number' ? Math.round(args['y1'] as number) : -1;
     let x2 = typeof args['x2'] === 'number' ? Math.round(args['x2'] as number) : -1;
@@ -962,195 +751,149 @@ export class UiTool {
     let dirLabel = '';
 
     if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) {
-      const direction = (typeof args['direction'] === 'string' ? args['direction'] as string : '').trim().toLowerCase();
-      if (direction !== 'up' && direction !== 'down' && direction !== 'left' && direction !== 'right') {
-        return UiTool.fail(toolCallId, 'swipe requires either "direction" (up/down/left/right) or explicit x1, y1, x2, y2.');
+      const dir = (typeof args['direction'] === 'string' ? args['direction'] as string : '').trim().toLowerCase();
+      if (dir !== 'up' && dir !== 'down' && dir !== 'left' && dir !== 'right') {
+        return UiTool.fail(toolCallId, 'swipe requires "direction" (up/down/left/right) or explicit x1,y1,x2,y2.');
       }
-      let w = 1080;
-      let h = 2400;
-      try {
-        const tree = await UiTool.dumpAndParse(true);
-        w = tree.screenWidth;
-        h = tree.screenHeight;
-      } catch (_err) {
-        // Fallback to standard phone viewport if dumpLayout is temporarily blocked
-      }
-      if (direction === 'up') {
-        x1 = Math.round(w * 0.5);
-        y1 = Math.round(h * 0.78);
-        x2 = Math.round(w * 0.5);
-        y2 = Math.round(h * 0.25);
-      } else if (direction === 'down') {
-        x1 = Math.round(w * 0.5);
-        y1 = Math.round(h * 0.25);
-        x2 = Math.round(w * 0.5);
-        y2 = Math.round(h * 0.78);
-      } else if (direction === 'left') {
-        x1 = Math.round(w * 0.85);
-        y1 = Math.round(h * 0.5);
-        x2 = Math.round(w * 0.15);
-        y2 = Math.round(h * 0.5);
+      const w = UiTool.lastScreenW;
+      const h = UiTool.lastScreenH;
+      if (dir === 'up') {
+        x1 = Math.round(w * 0.5); y1 = Math.round(h * 0.78); x2 = Math.round(w * 0.5); y2 = Math.round(h * 0.25);
+      } else if (dir === 'down') {
+        x1 = Math.round(w * 0.5); y1 = Math.round(h * 0.25); x2 = Math.round(w * 0.5); y2 = Math.round(h * 0.78);
+      } else if (dir === 'left') {
+        x1 = Math.round(w * 0.85); y1 = Math.round(h * 0.5); x2 = Math.round(w * 0.15); y2 = Math.round(h * 0.5);
       } else {
-        x1 = Math.round(w * 0.15);
-        y1 = Math.round(h * 0.5);
-        x2 = Math.round(w * 0.85);
-        y2 = Math.round(h * 0.5);
+        x1 = Math.round(w * 0.15); y1 = Math.round(h * 0.5); x2 = Math.round(w * 0.85); y2 = Math.round(h * 0.5);
       }
-      dirLabel = ` (${direction} on ${w}x${h})`;
+      dirLabel = ` (${dir} on ${w}x${h})`;
     }
 
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
+    const beforeTree = UiTool.getFreshCachedTree(bundleName);
     await UiTool.applyAppPace(bundleName);
-    const cmd = `uinput -T -m ${x1} ${y1} ${x2} ${y2} ${durationMs}`;
-    const res = await BridgeController.getInstance().exec(cmd, '', 10);
+    const res = await BridgeController.getInstance().exec(`uinput -T -m ${x1} ${y1} ${x2} ${y2} ${durationMs}`, '', 10);
     if (!res.ok) {
       return UiTool.fail(toolCallId, res.error.length > 0 ? res.error : `Swipe failed (exit ${res.exitCode})`, res.output);
     }
-    const feedback = await UiTool.getPostActionScreenFeedback(bundleName);
+    if (args['skip_feedback'] === true) {
+      UiTool.invalidateTreeCache();
+      return UiTool.ok(toolCallId, `Swiped (${x1},${y1}) -> (${x2},${y2}) in ${durationMs}ms${dirLabel}`);
+    }
+    const feedback = await UiTool.capturePostActionFeedback(bundleName, beforeTree);
     return UiTool.ok(toolCallId, `Swiped (${x1},${y1}) -> (${x2},${y2}) in ${durationMs}ms${dirLabel}${feedback}`);
   }
 
-  private static async handleKeyEvent(toolCallId: string, keyName: string, keyCode: number): Promise<ToolResult> {
-    let beforeTree: UiTreeParseResult | null = null;
-    try {
-      beforeTree = await UiTool.dumpAndParse(false);
-    } catch (_e) {
-      // ignore
-    }
-    const cmd = `uitest uiInput keyEvent ${keyName} || uinput -K -d ${keyCode} -u ${keyCode}`;
-    const res = await BridgeController.getInstance().exec(cmd, '', 10);
+  private static async handleKeyEvent(
+    toolCallId: string,
+    keyName: string,
+    keyCode: number,
+    skipFeedback: boolean = false
+  ): Promise<ToolResult> {
+    const beforeTree = UiTool.getFreshCachedTree();
+    const cmd = `uinput -K -d ${keyCode} -u ${keyCode} >/dev/null 2>&1 || uitest uiInput keyEvent ${keyName} >/dev/null 2>&1`;
+    const res = await BridgeController.getInstance().exec(cmd, '', 8);
     if (!res.ok) {
       return UiTool.fail(toolCallId, res.error.length > 0 ? res.error : `${keyName} key event failed`, res.output);
     }
-    const feedback = await UiTool.getPostActionScreenFeedback(undefined, beforeTree);
+    if (skipFeedback) {
+      UiTool.invalidateTreeCache();
+      return UiTool.ok(toolCallId, `Sent key event: ${keyName}`);
+    }
+    const feedback = await UiTool.capturePostActionFeedback(undefined, beforeTree);
     return UiTool.ok(toolCallId, `Sent key event: ${keyName}${feedback}`);
   }
 
-  /**
-   * Computes the semantic effect of an action by comparing screen signatures before and after.
-   * Directly inspired by Mika's Action Effect transition state feedback.
-   */
   private static computeActionEffect(before: UiTreeParseResult | null, after: UiTreeParseResult): string {
-    if (!before) {
-      return '';
+    if (!before) return '';
+    if (before.activeBundle.length > 0 && after.activeBundle.length > 0 && before.activeBundle !== after.activeBundle) {
+      return `[ACTION EFFECT]: APP_SWITCHED (${before.activeBundle} -> ${after.activeBundle})`;
     }
-    const beforeTexts: string[] = [];
+    if (before.activePagePath.length > 0 && after.activePagePath.length > 0 && before.activePagePath !== after.activePagePath) {
+      return `[ACTION EFFECT]: PAGE_CHANGED (${before.activePagePath} -> ${after.activePagePath})`;
+    }
+    const beforeSet: Set<string> = new Set();
     for (let i = 0; i < before.nodes.length; i++) {
       const t = before.nodes[i].text || before.nodes[i].description || before.nodes[i].hint;
-      if (t && t.length > 0) {
-        beforeTexts.push(t);
-      }
+      if (t.length > 0) beforeSet.add(t);
     }
-
-    const afterTexts: string[] = [];
+    const afterSet: Set<string> = new Set();
     for (let i = 0; i < after.nodes.length; i++) {
       const t = after.nodes[i].text || after.nodes[i].description || after.nodes[i].hint;
-      if (t && t.length > 0) {
-        afterTexts.push(t);
-      }
+      if (t.length > 0) afterSet.add(t);
     }
-
-    const beforeBundle = before.activeBundle || '';
-    const afterBundle = after.activeBundle || '';
-
-    if (beforeBundle.length > 0 && afterBundle.length > 0 && beforeBundle !== afterBundle) {
-      return `[ACTION EFFECT]: APP_SWITCHED (${beforeBundle} -> ${afterBundle})`;
+    let same = 0;
+    beforeSet.forEach((t: string) => {
+      if (afterSet.has(t)) same++;
+    });
+    const maxLen = Math.max(beforeSet.size, afterSet.size);
+    const sim = maxLen === 0 ? 1.0 : (same / maxLen);
+    const countDiff = Math.abs(before.nodes.length - after.nodes.length);
+    if (countDiff <= 1 && sim > 0.95) {
+      return '[ACTION EFFECT]: NO_EFFECT (屏幕未变化，请核对目标或改用 capture_screen / ocr / swipe)';
     }
-
-    const beforePage = before.activePagePath || '';
-    const afterPage = after.activePagePath || '';
-    if (beforePage.length > 0 && afterPage.length > 0 && beforePage !== afterPage) {
-      return `[ACTION EFFECT]: PAGE_CHANGED (${beforePage} -> ${afterPage})`;
+    if (countDiff > 4 || sim < 0.6) {
+      return `[ACTION EFFECT]: TRANSITIONED (新页面/视图已加载，节点数: ${after.nodes.length})`;
     }
-
-    const beforeCount = before.nodes.length;
-    const afterCount = after.nodes.length;
-    const countDiff = Math.abs(beforeCount - afterCount);
-
-    let sameTextCount = 0;
-    for (let i = 0; i < beforeTexts.length; i++) {
-      if (afterTexts.includes(beforeTexts[i])) {
-        sameTextCount++;
-      }
-    }
-    const maxLen = Math.max(beforeTexts.length, afterTexts.length);
-    const textSimilarity = maxLen === 0 ? 1.0 : (sameTextCount / maxLen);
-
-    if (countDiff <= 1 && textSimilarity > 0.95) {
-      return `[ACTION EFFECT]: NO_EFFECT (⚠️ 屏幕未发生明显变化！目标可能未响应、坐标稍有偏差或页面正在加载。请勿重复执行完全相同的点击，可尝试锚点、滑动或核对 ref)`;
-    }
-
-    if (countDiff > 4 || textSimilarity < 0.6) {
-      return `[ACTION EFFECT]: TRANSITIONED (新页面/视图已加载，当前节点数: ${after.nodes.length})`;
-    }
-
-    return `[ACTION EFFECT]: CONTENT_UPDATED (界面局部更新/焦点切换)`;
+    return '[ACTION EFFECT]: CONTENT_UPDATED';
   }
 
-  /**
-   * Captures immediate layout feedback after any mutating UI action.
-   * Feeds the updated screen state straight back into the LLM context so it can
-   * dynamically reassess the goal, verify the state transition, and decide the next step.
-   */
-  private static async getPostActionScreenFeedback(bundleName?: string, beforeTree?: UiTreeParseResult | null): Promise<string> {
+  private static formatPostActionSummary(tree: UiTreeParseResult, beforeTree: UiTreeParseResult | null): string {
+    const interactive = UiLayoutParser.filterNodes(tree.nodes, { clickableOnly: true });
+    const shown = interactive.length > 0 ? interactive : tree.nodes;
+    const summary = UiLayoutParser.formatSummary(tree, shown, 40);
+    const effect = beforeTree ? `\n\n${UiTool.computeActionEffect(beforeTree, tree)}` : '';
+    return `${effect}\n\n[Post-Action Screen State]:\n${summary}`;
+  }
+
+  private static async capturePostActionFeedback(
+    bundleName?: string,
+    beforeTree?: UiTreeParseResult | null
+  ): Promise<string> {
     try {
-      await new Promise<void>((resolve) => setTimeout(resolve, 350));
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
       const tree = await UiTool.dumpAndParse(false, bundleName);
-      const interactiveNodes = UiLayoutParser.filterNodes(tree.nodes, { clickableOnly: true });
-      const nodesToDisplay = interactiveNodes.length > 0 ? interactiveNodes : tree.nodes;
-      const summary = UiLayoutParser.formatSummary(tree, nodesToDisplay, 25);
-      const effect = beforeTree ? `\n\n${UiTool.computeActionEffect(beforeTree, tree)}` : '';
-      return `${effect}\n\n[Post-Action Screen State]:\n${summary}\n\n[Next Step]: 核对 App/Page/TreeQuality 与上方 [ACTION EFFECT]；若出现 NO_EFFECT，勿盲目重复点击同一坐标，可改用 @ref、click_anchor、ocr 或滑动后重试。`;
+      return UiTool.formatPostActionSummary(tree, beforeTree ?? null);
     } catch (_err) {
       return '';
     }
   }
 
   /**
-   * Executes a locally pipelined sequence of UI actions without remote LLM roundtrips.
-   * Directly inspired by Mika's phone_run architecture.
+   * Executes a local multi-step micro-plan without intermediate cloud LLM roundtrips.
+   * Reuses tree state where safe and fails fast on missing selectors or failed assertions.
    */
   private static async handleRunSequence(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
     const rawSteps = args['steps'];
     if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
-      return UiTool.fail(toolCallId, 'run_sequence requires a non-empty "steps" array');
+      return UiTool.fail(toolCallId, 'run_sequence requires a non-empty "steps" array.');
     }
     const steps = rawSteps as Record<string, Object>[];
     if (steps.length > 25) {
-      return UiTool.fail(toolCallId, 'run_sequence cannot exceed 25 steps per invocation');
+      return UiTool.fail(toolCallId, 'run_sequence cannot exceed 25 steps per call.');
     }
 
     const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
     const executedSteps: string[] = [];
     let stopReason: string | null = null;
-    let initialTree: UiTreeParseResult | null = null;
-    try {
-      initialTree = await UiTool.dumpAndParse(false, bundleName);
-    } catch (_e) {
-      // ignore
-    }
+    const initialTree = UiTool.getFreshCachedTree(bundleName);
 
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       const op = typeof step['op'] === 'string' ? (step['op'] as string).trim().toLowerCase() : '';
-      const whenText = typeof step['when_text'] === 'string' ? (step['when_text'] as string).trim() : undefined;
-      const delayMs = typeof step['delay_ms'] === 'number' ? Math.max(50, Math.min(3000, step['delay_ms'] as number)) : 250;
+      const whenText = typeof step['when_text'] === 'string' ? (step['when_text'] as string).trim() : '';
+      const delayMs = typeof step['delay_ms'] === 'number'
+        ? Math.max(50, Math.min(3000, step['delay_ms'] as number)) : 320;
+      let stepTree: UiTreeParseResult | null = null;
 
-      // Conditional assertion check before running this step
-      if (whenText && whenText.length > 0) {
-        try {
-          const currentTree = await UiTool.dumpAndParse(false, bundleName);
-          const hasText = currentTree.nodes.some(n =>
-            n.text.toLowerCase().includes(whenText.toLowerCase()) ||
-            n.description.toLowerCase().includes(whenText.toLowerCase()) ||
-            n.hint.toLowerCase().includes(whenText.toLowerCase())
-          );
-          if (!hasText) {
-            stopReason = `Step ${i + 1} (${op}) halted: condition 'when_text="${whenText}"' was not visible on screen.`;
-            break;
-          }
-        } catch (e) {
-          stopReason = `Step ${i + 1} (${op}) failed checking condition: ${String(e)}`;
+      if (whenText.length > 0) {
+        stepTree = await UiTool.dumpAndParse(false, bundleName);
+        const needle = whenText.toLowerCase();
+        const visible = stepTree.nodes.some((n: UiNode) =>
+          n.text.toLowerCase().includes(needle) || n.description.toLowerCase().includes(needle) || n.hint.toLowerCase().includes(needle)
+        );
+        if (!visible) {
+          stopReason = `Step ${i + 1} (${op}) halted: when_text="${whenText}" not visible.`;
           break;
         }
       }
@@ -1159,186 +902,163 @@ export class UiTool {
         switch (op) {
           case 'launch': {
             const pkg = typeof step['bundle_name'] === 'string' ? (step['bundle_name'] as string).trim() : bundleName;
-            if (!pkg) {
-              stopReason = `Step ${i + 1} (launch) failed: missing bundle_name`;
-              break;
-            }
-            const launchArgs: Record<string, Object> = {
-              'bundle_name': pkg,
-              'ability_name': step['ability_name'] || 'EntryAbility'
-            };
-            if (typeof step['clone_index'] === 'number') {
-              launchArgs['clone_index'] = step['clone_index'];
-            }
-            if (typeof step['auto_select_clone'] === 'boolean') {
-              launchArgs['auto_select_clone'] = step['auto_select_clone'];
-            }
-            await UiTool.handleLaunchApp(toolCallId, launchArgs);
+            if (!pkg) { stopReason = `Step ${i + 1} (launch): missing bundle_name`; break; }
+            const launchArgs: Record<string, Object> = { 'bundle_name': pkg };
+            if (typeof step['ability_name'] === 'string') launchArgs['ability_name'] = step['ability_name'];
+            if (typeof step['clone_index'] === 'number') launchArgs['clone_index'] = step['clone_index'];
+            if (typeof step['auto_select_clone'] === 'boolean') launchArgs['auto_select_clone'] = step['auto_select_clone'];
+            const lRes = await UiTool.handleLaunchApp(toolCallId, launchArgs);
+            if (lRes.isError) { stopReason = `Step ${i + 1} (launch): ${lRes.error}`; break; }
             executedSteps.push(`[${i + 1}] launch(${pkg}) -> OK`);
             break;
           }
           case 'tap': {
-            const currentTree = await UiTool.dumpAndParse(false, bundleName);
+            if (typeof step['x'] === 'number' && typeof step['y'] === 'number') {
+              await UiTool.applyAppPace(bundleName);
+              const msg = await UiTool.runUiClick(step['x'] as number, step['y'] as number, 'click');
+              UiTool.invalidateTreeCache();
+              executedSteps.push(`[${i + 1}] tap(${msg}) -> OK`);
+              break;
+            }
+            const curTree = stepTree ?? UiTool.getFreshCachedTree(bundleName) ?? await UiTool.dumpAndParse(false, bundleName);
             const nodeArgs: Record<string, Object> = {};
             const keys = Object.keys(step);
-            for (let k = 0; k < keys.length; k++) {
-              nodeArgs[keys[k]] = step[keys[k]];
-            }
+            for (let k = 0; k < keys.length; k++) nodeArgs[keys[k]] = step[keys[k]];
             if (step['target'] && !nodeArgs['text'] && !nodeArgs['contains_text']) {
               nodeArgs['contains_text'] = step['target'];
             }
-            const targetNode = UiTool.selectMatchedNode(currentTree, nodeArgs);
+            let targetNode = UiTool.selectMatchedNode(curTree, nodeArgs);
+            let activeTree = curTree;
+            if (!targetNode && curTree === UiTool.lastTree && !stepTree) {
+              activeTree = await UiTool.dumpAndParse(false, bundleName);
+              targetNode = UiTool.selectMatchedNode(activeTree, nodeArgs);
+            }
             let clickX = 0;
             let clickY = 0;
             let tapLabel = '';
             if (targetNode) {
               clickX = targetNode.bounds.cx;
               clickY = targetNode.bounds.cy;
-              tapLabel = targetNode.text || targetNode.description || targetNode.type;
+              tapLabel = targetNode.text || targetNode.description || targetNode.id || targetNode.type;
             } else if (step['target']) {
-              // OCR Fallback in run_sequence pipeline (cropped to active window ROI)
-              const targetText = String(step['target']).trim().toLowerCase();
-              const ocrRes = await PhoneOcr.recognizeScreen(
-                UiTool.toOcrRoiBounds(currentTree.activeWindowBounds),
-                UiTool.toOcrExcludeBounds(currentTree)
-              );
-              if (ocrRes.ok) {
-                const matchedLine = ocrRes.lines.find(l => l.text.toLowerCase().includes(targetText));
-                if (matchedLine) {
-                  clickX = matchedLine.cx;
-                  clickY = matchedLine.cy;
-                  tapLabel = `OCR:"${matchedLine.text}"`;
-                }
+              const needle = String(step['target']).trim().toLowerCase();
+              const ocrRes = await PhoneOcr.recognizeScreen(UiTool.toOcrRoiBounds(activeTree), UiTool.toOcrExcludeBounds(activeTree));
+              const line = ocrRes.ok ? ocrRes.lines.find((l) => l.text.toLowerCase().includes(needle)) : undefined;
+              if (line) {
+                clickX = line.cx;
+                clickY = line.cy;
+                tapLabel = `OCR:"${line.text}"`;
               }
             }
             if (clickX === 0 && clickY === 0) {
-              stopReason = `Step ${i + 1} (tap) halted: target node '${step['target'] || step['ref'] || 'unknown'}' not found by tree or OCR.`;
+              stopReason = `Step ${i + 1} (tap) halted: target '${step['target'] || step['ref'] || step['id'] || 'unknown'}' not found.`;
               break;
             }
-            await UiTool.applyAppPace(currentTree.activeBundle || bundleName);
+            await UiTool.applyAppPace(activeTree.activeBundle || bundleName);
             await UiTool.runUiClick(clickX, clickY, 'click');
+            UiTool.invalidateTreeCache();
             executedSteps.push(`[${i + 1}] tap('${tapLabel}' @(${clickX},${clickY})) -> OK`);
             break;
           }
-          case 'click_anchor': {
-            const anchor = typeof step['anchor'] === 'string' ? (step['anchor'] as string).trim() : '';
-            const currentTree = await UiTool.dumpAndParse(false, bundleName);
-            const resolved = VisualAffordanceEngine.resolveAnchor(currentTree, anchor, currentTree.activeBundle || bundleName);
-            if (!resolved) {
-              stopReason = `Step ${i + 1} (click_anchor) halted: anchor '${anchor}' could not be resolved.`;
-              break;
-            }
-            await UiTool.applyAppPace(currentTree.activeBundle || bundleName);
-            await UiTool.runUiClick(resolved.x, resolved.y, 'click');
-            executedSteps.push(`[${i + 1}] click_anchor('${anchor}' @(${resolved.x},${resolved.y})) -> OK`);
-            break;
-          }
           case 'type': {
-            const content = typeof step['text'] === 'string' ? (step['text'] as string) : (typeof step['content'] === 'string' ? step['content'] as string : '');
-            const autoSend = step['auto_send'] === true;
+            const content = typeof step['text'] === 'string'
+              ? (step['text'] as string)
+              : (typeof step['content'] === 'string' ? step['content'] as string : '');
             const inputArgs: Record<string, Object> = {
               'content': content,
-              'auto_send': autoSend,
-              'clear_first': step['clear_first'] !== false
+              'auto_send': step['auto_send'] === true,
+              'clear_first': step['clear_first'] !== false,
+              'skip_feedback': true
             };
-            if (bundleName) {
-              inputArgs['bundle_name'] = bundleName;
+            if (bundleName) inputArgs['bundle_name'] = bundleName;
+            if (step['ref']) inputArgs['ref'] = step['ref'];
+            if (step['target']) inputArgs['contains_text'] = step['target'];
+            if (typeof step['x'] === 'number' && typeof step['y'] === 'number') {
+              inputArgs['x'] = step['x'];
+              inputArgs['y'] = step['y'];
             }
-            if (step['ref']) {
-              inputArgs['ref'] = step['ref'];
-            }
-            if (step['target']) {
-              inputArgs['contains_text'] = step['target'];
-            }
-            const res = await UiTool.handleInputText(toolCallId, inputArgs);
-            if (res.isError) {
-              stopReason = `Step ${i + 1} (type) failed: ${res.error}`;
-              break;
-            }
-            executedSteps.push(`[${i + 1}] type("${content}", auto_send=${autoSend}) -> OK`);
+            const tRes = await UiTool.handleInputText(toolCallId, inputArgs);
+            if (tRes.isError) { stopReason = `Step ${i + 1} (type): ${tRes.error}`; break; }
+            executedSteps.push(`[${i + 1}] type(${content.length} chars) -> OK`);
             break;
           }
-          case 'key': {
-            const keyName = typeof step['key'] === 'string' ? (step['key'] as string).trim() : 'Back';
-            await BridgeController.getInstance().exec(`uitest uiInput keyEvent ${keyName}`, '', 10);
+          case 'key':
+          case 'back':
+          case 'home': {
+            const keyName = op === 'back' ? 'Back' : (op === 'home' ? 'Home' : (typeof step['key'] === 'string' ? (step['key'] as string).trim() : 'Back'));
+            await BridgeController.getInstance().exec(`uitest uiInput keyEvent ${keyName}`, '', 8);
+            UiTool.invalidateTreeCache();
             executedSteps.push(`[${i + 1}] key(${keyName}) -> OK`);
             break;
           }
-          case 'back': {
-            await BridgeController.getInstance().exec(`uitest uiInput keyEvent Back`, '', 10);
-            executedSteps.push(`[${i + 1}] back() -> OK`);
-            break;
-          }
-          case 'scroll': {
-            const dir = typeof step['direction'] === 'string' ? (step['direction'] as string).toLowerCase() : 'down';
-            await UiTool.handleSwipe(toolCallId, { 'direction': dir });
-            executedSteps.push(`[${i + 1}] scroll(${dir}) -> OK`);
+          case 'scroll':
+          case 'swipe': {
+            const sArgs: Record<string, Object> = { 'skip_feedback': true };
+            if (typeof step['direction'] === 'string') sArgs['direction'] = step['direction'];
+            if (typeof step['x1'] === 'number') sArgs['x1'] = step['x1'];
+            if (typeof step['y1'] === 'number') sArgs['y1'] = step['y1'];
+            if (typeof step['x2'] === 'number') sArgs['x2'] = step['x2'];
+            if (typeof step['y2'] === 'number') sArgs['y2'] = step['y2'];
+            if (!sArgs['direction'] && sArgs['x1'] === undefined) sArgs['direction'] = 'up';
+            const sRes = await UiTool.handleSwipe(toolCallId, sArgs);
+            if (sRes.isError) { stopReason = `Step ${i + 1} (${op}): ${sRes.error}`; break; }
+            executedSteps.push(`[${i + 1}] ${op}(${sArgs['direction'] || 'coords'}) -> OK`);
             break;
           }
           case 'wait': {
             const waitTarget = typeof step['target'] === 'string' ? (step['target'] as string).trim() : '';
-            const timeoutMs = typeof step['timeout_ms'] === 'number' ? Math.max(100, Math.min(10000, step['timeout_ms'] as number)) : 2000;
+            const timeoutMs = typeof step['timeout_ms'] === 'number' ? Math.max(100, Math.min(30000, step['timeout_ms'] as number)) : 2000;
             if (waitTarget.length > 0) {
               const startT = Date.now();
               let found = false;
               while (Date.now() - startT < timeoutMs) {
-                await new Promise<void>((r) => setTimeout(r, 400));
-                const tree = await UiTool.dumpAndParse(false, bundleName);
-                if (tree.nodes.some(n => n.text.includes(waitTarget) || n.description.includes(waitTarget))) {
+                await new Promise<void>((r) => setTimeout(r, 450));
+                const t = await UiTool.dumpAndParse(false, bundleName);
+                if (t.nodes.some((n: UiNode) => n.text.includes(waitTarget) || n.description.includes(waitTarget))) {
                   found = true;
                   break;
                 }
               }
-              if (!found) {
-                stopReason = `Step ${i + 1} (wait) timed out waiting for '${waitTarget}'`;
-                break;
-              }
+              if (!found) { stopReason = `Step ${i + 1} (wait) timed out for '${waitTarget}'`; break; }
             } else {
               await new Promise<void>((r) => setTimeout(r, timeoutMs));
             }
-            executedSteps.push(`[${i + 1}] wait(${waitTarget || timeoutMs + 'ms'}) -> OK`);
+            executedSteps.push(`[${i + 1}] wait(${waitTarget || `${timeoutMs}ms`}) -> OK`);
             break;
           }
           case 'assert': {
-            const assertText = typeof step['target'] === 'string' ? (step['target'] as string) : (step['text'] as string || '');
-            const currentTree = await UiTool.dumpAndParse(false, bundleName);
-            const exists = currentTree.nodes.some(n => n.text.includes(assertText) || n.description.includes(assertText));
-            if (!exists) {
-              stopReason = `Step ${i + 1} (assert) failed: '${assertText}' is not visible on screen.`;
-              break;
+            const assertText = typeof step['target'] === 'string' ? (step['target'] as string) : (typeof step['text'] === 'string' ? step['text'] as string : '');
+            const curTree = stepTree ?? await UiTool.dumpAndParse(false, bundleName);
+            let exists = curTree.nodes.some((n: UiNode) => n.text.includes(assertText) || n.description.includes(assertText));
+            if (!exists && curTree.treeQuality !== 'full') {
+              const ocrRes = await PhoneOcr.recognizeScreen(UiTool.toOcrRoiBounds(curTree), UiTool.toOcrExcludeBounds(curTree));
+              exists = ocrRes.ok && ocrRes.fullText.includes(assertText);
             }
+            if (!exists) { stopReason = `Step ${i + 1} (assert) failed: '${assertText}' not visible.`; break; }
             executedSteps.push(`[${i + 1}] assert('${assertText}') -> OK`);
             break;
           }
-          default: {
-            stopReason = `Step ${i + 1} unknown op: '${op}'`;
+          default:
+            stopReason = `Step ${i + 1}: unknown op '${op}'`;
             break;
-          }
         }
       } catch (err) {
-        stopReason = `Step ${i + 1} (${op}) threw exception: ${String(err)}`;
+        stopReason = `Step ${i + 1} (${op}) exception: ${String(err)}`;
         break;
       }
 
-      if (stopReason) {
-        break;
-      }
-
+      if (stopReason) break;
       if (i < steps.length - 1 && delayMs > 0) {
         await new Promise<void>((r) => setTimeout(r, delayMs));
       }
     }
 
-    const postFeedback = await UiTool.getPostActionScreenFeedback(bundleName, initialTree);
-    const summaryHeader = stopReason
-      ? `⚠️ [SEQUENCE STOPPED EARLY] ${stopReason}\nCompleted ${executedSteps.length} of ${steps.length} steps.`
-      : `✅ [SEQUENCE COMPLETED] Successfully executed all ${steps.length} steps in 1 local turn!`;
-
-    const fullOutput = `${summaryHeader}\n\nExecution Log:\n${executedSteps.join('\n')}${postFeedback}`;
-    if (stopReason) {
-      return UiTool.fail(toolCallId, stopReason, fullOutput);
-    }
-    return UiTool.ok(toolCallId, fullOutput);
+    const postFeedback = await UiTool.capturePostActionFeedback(bundleName, initialTree);
+    const header = stopReason
+      ? `[SEQUENCE STOPPED] ${stopReason} (${executedSteps.length}/${steps.length} done)`
+      : `[SEQUENCE COMPLETED] ${steps.length}/${steps.length} steps executed locally.`;
+    const out = `${header}\n\nLog:\n${executedSteps.join('\n')}${postFeedback}`;
+    return stopReason ? UiTool.fail(toolCallId, stopReason, out) : UiTool.ok(toolCallId, out);
   }
 
   private static async handleOcr(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
@@ -1349,18 +1069,101 @@ export class UiTool {
     let roiBounds: OcrRoiBounds | undefined = undefined;
     let excludeBounds = UiTool.toOcrExcludeBounds(undefined);
     if (!skipDump) {
-      try {
-        const tree = await UiTool.dumpAndParse(false, bundleName);
-        roiBounds = UiTool.toOcrRoiBounds(tree.activeWindowBounds);
-        excludeBounds = UiTool.toOcrExcludeBounds(tree);
-      } catch (_e) {
-        // Fall back to full-screen OCR if dumpLayout is unavailable
+      const cached = UiTool.getFreshCachedTree(bundleName);
+      if (cached) {
+        roiBounds = UiTool.toOcrRoiBounds(cached);
+        excludeBounds = UiTool.toOcrExcludeBounds(cached);
+      } else {
+        try {
+          const tree = await UiTool.dumpAndParse(false, bundleName);
+          roiBounds = UiTool.toOcrRoiBounds(tree);
+          excludeBounds = UiTool.toOcrExcludeBounds(tree);
+        } catch (_e) {}
       }
     }
     const result = await PhoneOcr.recognizeScreen(roiBounds, excludeBounds);
     if (!result.ok) {
-      return UiTool.fail(toolCallId, result.error ?? 'CoreVision OCR recognition failed');
+      return UiTool.fail(toolCallId, result.error ?? 'CoreVision OCR failed');
     }
     return UiTool.ok(toolCallId, PhoneOcr.formatSummary(result, limit));
+  }
+
+  /**
+   * Generic zero-token local screen watcher using direct-file NPU OCR.
+   * Polls until `until_text` regex matches (or until OCR text stabilizes if omitted),
+   * then returns fresh tree + OCR state in one turn.
+   */
+  private static async handleWaitForUi(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
+    const t0 = Date.now();
+    const timeoutMs = typeof args['timeout_ms'] === 'number'
+      ? Math.max(1500, Math.min(60000, Math.round(args['timeout_ms'] as number))) : 25000;
+    const pollMs = typeof args['poll_ms'] === 'number'
+      ? Math.max(450, Math.min(4000, Math.round(args['poll_ms'] as number))) : 900;
+    const rawUntil = typeof args['until_text'] === 'string' ? (args['until_text'] as string).trim() : '';
+    const bundleName = typeof args['bundle_name'] === 'string' ? (args['bundle_name'] as string).trim() : undefined;
+
+    let untilRe: RegExp | null = null;
+    if (rawUntil.length > 0) {
+      try {
+        untilRe = new RegExp(rawUntil, 'i');
+      } catch (_e) {
+        return UiTool.fail(toolCallId, `Invalid until_text regex: ${rawUntil}`);
+      }
+    }
+
+    const excludes = UiTool.toOcrExcludeBounds(undefined);
+    let polls = 0;
+    let matched = false;
+    let reason = 'timeout';
+    let lastOcrSig = '';
+    let stableCount = 0;
+    let lastOcrSummary = '';
+
+    while (Date.now() - t0 < timeoutMs) {
+      polls++;
+      const iterStart = Date.now();
+      const ocr = await PhoneOcr.recognizeScreen(undefined, excludes, 720);
+      if (ocr.ok) {
+        lastOcrSummary = PhoneOcr.formatSummary(ocr, 35);
+        if (untilRe !== null) {
+          const hit = ocr.lines.find((l) => untilRe!.test(l.text));
+          if (hit) {
+            matched = true;
+            reason = `matched:"${hit.text}"`;
+            break;
+          }
+        } else {
+          const sig = ocr.fullText.trim();
+          if (sig.length > 0 && sig === lastOcrSig) {
+            stableCount++;
+            if (stableCount >= 2) {
+              matched = true;
+              reason = 'screen_settled';
+              break;
+            }
+          } else {
+            lastOcrSig = sig;
+            stableCount = 0;
+          }
+        }
+      }
+      if (Date.now() - t0 >= timeoutMs) break;
+      const sleepMs = Math.max(150, pollMs - (Date.now() - iterStart));
+      await new Promise<void>((r) => setTimeout(r, sleepMs));
+    }
+
+    let treeSummary = '';
+    try {
+      const tree = await UiTool.dumpAndParse(false, bundleName);
+      const shown = UiLayoutParser.filterNodes(tree.nodes, { clickableOnly: true });
+      treeSummary = UiLayoutParser.formatSummary(tree, shown.length > 0 ? shown : tree.nodes, 35);
+    } catch (_e) {}
+
+    const lines: string[] = [
+      `[wait_for_ui] matched=${matched} reason=${reason} waited=${Date.now() - t0}ms (${polls} local NPU polls)`
+    ];
+    if (lastOcrSummary.length > 0) lines.push(lastOcrSummary);
+    if (treeSummary.length > 0) lines.push(treeSummary);
+    return UiTool.ok(toolCallId, lines.join('\n\n'));
   }
 }

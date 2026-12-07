@@ -210,12 +210,12 @@ export class DshToolBridge {
     const isUiScreenAction = toolName === 'ui' && (
       actionDesc === 'find_and_click' ||
       actionDesc === 'click_point' ||
-      actionDesc === 'click_anchor' ||
       actionDesc === 'input_text' ||
       actionDesc === 'run_sequence' ||
       actionDesc === 'swipe' ||
       actionDesc === 'ocr' ||
-      actionDesc === 'dump_tree'
+      actionDesc === 'dump_tree' ||
+      actionDesc === 'wait_for_ui'
     );
     let hidCapsuleForAction = false;
     if (isScreenCaptureCmd || isBashUiInputCmd || isUiScreenAction) {

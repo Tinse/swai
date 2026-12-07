@@ -72,6 +72,15 @@ export interface UiTreeParseResult {
   screenHeight: number;
 }
 
+const SYSTEM_DIALOG_RE: RegExp = /选择打开方式|允许|禁止|始终允许|仅使用期间允许|取消|确定|权限|授予|不再询问/;
+const SELF_CAPSULE_RE: RegExp = /后台保活运行中|点击返回\s*Swai|Swai\s*思考胶囊|正在分析界面并规划下一步|正在理解任务需求/;
+
+interface OverlayStripResult {
+  nodes: UiNode[];
+  windows: UiWindowInfo[];
+  excludeBounds: UiBounds[];
+}
+
 export class UiLayoutParser {
   static parseBounds(boundsText: string): UiBounds | null {
     if (!boundsText || typeof boundsText !== 'string') {
@@ -110,28 +119,19 @@ export class UiLayoutParser {
     }
     if (typeof val === 'string') {
       const lower = val.trim().toLowerCase();
-      if (lower === 'true' || lower === '1') {
-        return true;
-      }
-      if (lower === 'false' || lower === '0') {
-        return false;
-      }
+      if (lower === 'true' || lower === '1') return true;
+      if (lower === 'false' || lower === '0') return false;
     }
     return defaultVal;
   }
 
   private static readStr(attrs: Record<string, Object>, key: string): string {
     const val = attrs[key];
-    if (typeof val === 'string') {
-      return val;
-    }
-    return '';
+    return typeof val === 'string' ? val : '';
   }
 
   private static computeTreeQuality(nodes: UiNode[]): 'full' | 'sparse' | 'empty' {
-    if (nodes.length === 0) {
-      return 'empty';
-    }
+    if (nodes.length === 0) return 'empty';
     let labeledOrInteractive = 0;
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
@@ -139,19 +139,12 @@ export class UiLayoutParser {
         labeledOrInteractive++;
       }
     }
-    if (labeledOrInteractive === 0) {
-      return 'empty';
-    }
-    if (labeledOrInteractive < 3) {
-      return 'sparse';
-    }
-    return 'full';
+    if (labeledOrInteractive === 0) return 'empty';
+    return labeledOrInteractive < 3 ? 'sparse' : 'full';
   }
 
   private static computeBoundingBox(nodes: UiNode[]): UiBounds | undefined {
-    if (nodes.length === 0) {
-      return undefined;
-    }
+    if (nodes.length === 0) return undefined;
     let left = nodes[0].bounds.left;
     let top = nodes[0].bounds.top;
     let right = nodes[0].bounds.right;
@@ -165,16 +158,10 @@ export class UiLayoutParser {
     }
     const width = right - left;
     const height = bottom - top;
-    if (width <= 0 || height <= 0) {
-      return undefined;
-    }
+    if (width <= 0 || height <= 0) return undefined;
     return {
-      left: left,
-      top: top,
-      right: right,
-      bottom: bottom,
-      width: width,
-      height: height,
+      left: left, top: top, right: right, bottom: bottom,
+      width: width, height: height,
       cx: Math.round((left + right) / 2),
       cy: Math.round((top + bottom) / 2),
       raw: `[${left},${top}][${right},${bottom}]`
@@ -218,27 +205,22 @@ export class UiLayoutParser {
       const rawPagePath = (UiLayoutParser.readStr(attrs, 'pagePath') || UiLayoutParser.readStr(obj, 'pagePath')).trim();
       const rawWinId = (UiLayoutParser.readStr(attrs, 'hostWindowId') || UiLayoutParser.readStr(obj, 'hostWindowId')).trim();
 
+      const bundleChanged = rawBundle.length > 0 && rawBundle !== inheritedBundle;
       const currentBundle = rawBundle.length > 0 ? rawBundle : inheritedBundle;
-      const currentAbility = rawAbility.length > 0 ? rawAbility : (rawBundle.length > 0 && rawBundle !== inheritedBundle ? '' : inheritedAbility);
-      const currentPagePath = rawPagePath.length > 0 ? rawPagePath : (rawBundle.length > 0 && rawBundle !== inheritedBundle ? '' : inheritedPagePath);
+      const currentAbility = rawAbility.length > 0 ? rawAbility : (bundleChanged ? '' : inheritedAbility);
+      const currentPagePath = rawPagePath.length > 0 ? rawPagePath : (bundleChanged ? '' : inheritedPagePath);
       const currentWinId = rawWinId.length > 0 ? rawWinId : inheritedWinId;
 
       const focused = UiLayoutParser.readBool(attrs, 'focused', false);
       const windowFocused = focused || inheritedFocused;
-
-      const boundsStr = UiLayoutParser.readStr(attrs, 'bounds') || UiLayoutParser.readStr(obj, 'bounds');
-      const bounds = UiLayoutParser.parseBounds(boundsStr);
+      const bounds = UiLayoutParser.parseBounds(UiLayoutParser.readStr(attrs, 'bounds') || UiLayoutParser.readStr(obj, 'bounds'));
 
       let pushedNode: UiNode | null = null;
       const ownLabels: string[] = [];
 
       if (bounds !== null) {
-        if (bounds.right > screenWidth) {
-          screenWidth = bounds.right;
-        }
-        if (bounds.bottom > screenHeight) {
-          screenHeight = bounds.bottom;
-        }
+        if (bounds.right > screenWidth) screenWidth = bounds.right;
+        if (bounds.bottom > screenHeight) screenHeight = bounds.bottom;
         const visible = UiLayoutParser.readBool(attrs, 'visible', true);
         const enabled = UiLayoutParser.readBool(attrs, 'enabled', true);
         const clickable = UiLayoutParser.readBool(attrs, 'clickable', false);
@@ -269,18 +251,10 @@ export class UiLayoutParser {
             };
             windowMap.set(winKey, winInfo);
           } else {
-            if (winInfo.abilityName.length === 0 && currentAbility.length > 0) {
-              winInfo.abilityName = currentAbility;
-            }
-            if (winInfo.pagePath.length === 0 && currentPagePath.length > 0) {
-              winInfo.pagePath = currentPagePath;
-            }
-            if (focused) {
-              winInfo.focused = true;
-            }
-            if (bounds.width * bounds.height > winInfo.bounds.width * winInfo.bounds.height) {
-              winInfo.bounds = bounds;
-            }
+            if (winInfo.abilityName.length === 0 && currentAbility.length > 0) winInfo.abilityName = currentAbility;
+            if (winInfo.pagePath.length === 0 && currentPagePath.length > 0) winInfo.pagePath = currentPagePath;
+            if (focused) winInfo.focused = true;
+            if (bounds.width * bounds.height > winInfo.bounds.width * winInfo.bounds.height) winInfo.bounds = bounds;
           }
           winInfo.nodeCount++;
           if (clickable || scrollable || text.length > 0 || description.length > 0) {
@@ -289,9 +263,7 @@ export class UiLayoutParser {
         }
 
         const primaryLabel = text.length > 0 ? text : (description.length > 0 ? description : hint);
-        if (primaryLabel.length > 0) {
-          ownLabels.push(primaryLabel);
-        }
+        if (primaryLabel.length > 0) ownLabels.push(primaryLabel);
 
         const hasMeaningfulLabel = text.length > 0 || hint.length > 0 || description.length > 0 || id.length > 0;
         if (visible && (includeUninteractive || clickable || scrollable || hasMeaningfulLabel)) {
@@ -326,13 +298,8 @@ export class UiLayoutParser {
       if (Array.isArray(rawChildren)) {
         for (let i = 0; i < rawChildren.length; i++) {
           const childLabels = visit(
-            rawChildren[i] as Object,
-            depth + 1,
-            currentBundle,
-            currentAbility,
-            currentPagePath,
-            currentWinId,
-            windowFocused
+            rawChildren[i] as Object, depth + 1,
+            currentBundle, currentAbility, currentPagePath, currentWinId, windowFocused
           );
           for (let j = 0; j < childLabels.length && descendantLabels.length < 6; j++) {
             const lbl = childLabels[j];
@@ -343,7 +310,6 @@ export class UiLayoutParser {
         }
       }
 
-      // Container semantic aggregation: synthesize searchable description on unlabeled clickable containers
       if (pushedNode !== null && pushedNode.clickable &&
         pushedNode.text.length === 0 && pushedNode.description.length === 0 && pushedNode.hint.length === 0 &&
         descendantLabels.length > 0) {
@@ -363,38 +329,187 @@ export class UiLayoutParser {
       visit(parsed, 0, '', '', '', '', false);
     }
 
-    const windows = Array.from(windowMap.values());
-    const finalW = screenWidth > 0 ? screenWidth : 1080;
-    const finalH = screenHeight > 0 ? screenHeight : 2400;
     const baseResult: UiTreeParseResult = {
       nodes: nodes,
-      windows: windows,
+      windows: Array.from(windowMap.values()),
       activeBundle: '',
       activePagePath: '',
       activeWindowBounds: undefined,
       treeQuality: UiLayoutParser.computeTreeQuality(nodes),
       totalVisited: totalVisited,
-      screenWidth: finalW,
-      screenHeight: finalH
+      screenWidth: screenWidth > 0 ? screenWidth : 1080,
+      screenHeight: screenHeight > 0 ? screenHeight : 2400
     };
     return UiLayoutParser.populateActiveWindowMeta(baseResult);
   }
 
-  private static extractOverlayExcludeBounds(windows: UiWindowInfo[], activeBundle: string): UiBounds[] {
+  private static isStatusBarWindow(w: UiWindowInfo): boolean {
+    return w.bundleName === 'com.ohos.sceneboard' && (w.bounds.height <= 200 || w.bounds.bottom <= 220);
+  }
+
+  private static isSelfOverlayWindow(
+    w: UiWindowInfo,
+    allNodes: UiNode[],
+    allWindows: UiWindowInfo[],
+    screenW: number,
+    screenH: number,
+    capsuleVisible: boolean,
+    pipWindowId: string,
+    requestedBundle: string
+  ): boolean {
+    if (requestedBundle === 'com.shuwei.shellbridge') {
+      return false;
+    }
+    if (pipWindowId.length > 0 && w.hostWindowId === pipWindowId) {
+      return true;
+    }
+    if (w.bundleName === 'com.shuwei.shellbridge') {
+      const isCompact = w.bounds.width <= screenW * 0.62 && w.bounds.height <= screenH * 0.38;
+      if (isCompact || capsuleVisible) {
+        return true;
+      }
+      const hasOtherApp = allWindows.some((other: UiWindowInfo) =>
+        other.bundleName !== 'com.shuwei.shellbridge' && other.bundleName !== 'com.ohos.sceneboard'
+      );
+      return hasOtherApp;
+    }
+    if (w.bundleName === 'com.ohos.sceneboard' && !UiLayoutParser.isStatusBarWindow(w)) {
+      const hasDialogText = allNodes.some((n: UiNode) =>
+        n.bundleName === 'com.ohos.sceneboard' &&
+        (w.hostWindowId.length === 0 || n.hostWindowId === w.hostWindowId) &&
+        SYSTEM_DIALOG_RE.test(`${n.text} ${n.description}`)
+      );
+      if (hasDialogText) {
+        return false;
+      }
+      const hasCapsuleText = allNodes.some((n: UiNode) =>
+        n.bundleName === 'com.ohos.sceneboard' &&
+        (w.hostWindowId.length === 0 || n.hostWindowId === w.hostWindowId) &&
+        SELF_CAPSULE_RE.test(`${n.text} ${n.description}`)
+      );
+      if (hasCapsuleText) {
+        return true;
+      }
+      if (capsuleVisible) {
+        const isCompactPip = w.bounds.width >= 120 && w.bounds.height >= 80 &&
+          w.bounds.width <= screenW * 0.58 && w.bounds.height <= screenH * 0.30;
+        if (isCompactPip) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Strips Swai host / PiP Thinking Capsule windows from nodes and window listings while
+   * preserving their exact screen bounds for OCR masking and click-collision avoidance.
+   */
+  private static stripSelfOverlay(
+    tree: UiTreeParseResult,
+    requestedBundle: string,
+    capsuleVisible: boolean,
+    pipWindowId: string
+  ): OverlayStripResult {
+    const excludeBounds: UiBounds[] = [];
+    const excludedWinKeys: Set<string> = new Set();
+    const excludedWinIds: Set<string> = new Set();
+    if (pipWindowId.length > 0 && requestedBundle !== 'com.shuwei.shellbridge') {
+      excludedWinIds.add(pipWindowId);
+    }
+
+    const cleanWindows: UiWindowInfo[] = [];
+    for (let i = 0; i < tree.windows.length; i++) {
+      const w = tree.windows[i];
+      if (w.bounds.width > 0 && w.bounds.height > 0 &&
+        UiLayoutParser.isSelfOverlayWindow(
+          w, tree.nodes, tree.windows, tree.screenWidth, tree.screenHeight,
+          capsuleVisible, pipWindowId, requestedBundle
+        )) {
+        excludeBounds.push(w.bounds);
+        excludedWinKeys.add(`${w.hostWindowId}|${w.bundleName}`);
+        if (w.hostWindowId.length > 0) {
+          excludedWinIds.add(w.hostWindowId);
+        }
+      } else {
+        cleanWindows.push(w);
+      }
+    }
+
+    if (excludedWinKeys.size === 0 && excludedWinIds.size === 0 && requestedBundle === 'com.shuwei.shellbridge') {
+      return { nodes: tree.nodes, windows: cleanWindows, excludeBounds: excludeBounds };
+    }
+
+    const cleanNodes: UiNode[] = [];
+    for (let i = 0; i < tree.nodes.length; i++) {
+      const n = tree.nodes[i];
+      if (n.hostWindowId.length > 0 && excludedWinIds.has(n.hostWindowId)) {
+        continue;
+      }
+      if (excludedWinKeys.has(`${n.hostWindowId}|${n.bundleName}`)) {
+        continue;
+      }
+      if (requestedBundle !== 'com.shuwei.shellbridge' &&
+        (n.bundleName === 'com.shuwei.shellbridge' || n.bundleName === 'com.ohos.sceneboard') &&
+        SELF_CAPSULE_RE.test(`${n.text} ${n.description}`)) {
+        continue;
+      }
+      cleanNodes.push(n);
+    }
+
+    return { nodes: cleanNodes, windows: cleanWindows, excludeBounds: excludeBounds };
+  }
+
+  /**
+   * Computes overlay regions (Swai host / PiP Thinking Capsule) to exclude from OCR.
+   * Carefully avoids excluding real system dialogs (permission prompts, clone chooser "选择打开方式")
+   * that are also hosted under com.ohos.sceneboard.
+   */
+  private static extractOverlayExcludeBounds(
+    windows: UiWindowInfo[],
+    allNodes: UiNode[],
+    activeBundle: string,
+    screenW: number,
+    screenH: number,
+    capsuleVisible: boolean = false,
+    pipWindowId: string = ''
+  ): UiBounds[] {
     if (activeBundle === 'com.shuwei.shellbridge' || activeBundle.length === 0) {
       return [];
     }
     const excludes: UiBounds[] = [];
     for (let i = 0; i < windows.length; i++) {
       const w = windows[i];
-      if (w.bundleName === 'com.shuwei.shellbridge' && w.bounds.width > 0 && w.bounds.height > 0) {
+      if (w.bounds.width <= 0 || w.bounds.height <= 0) {
+        continue;
+      }
+      if (UiLayoutParser.isSelfOverlayWindow(
+        w, allNodes, windows, screenW, screenH, capsuleVisible, pipWindowId, activeBundle
+      )) {
         excludes.push(w.bounds);
       }
     }
     return excludes;
   }
 
-  private static populateActiveWindowMeta(tree: UiTreeParseResult): UiTreeParseResult {
+  static isSplitScreenLayout(tree?: UiTreeParseResult | null): boolean {
+    if (!tree || !tree.activeWindowBounds || !tree.windows || tree.windows.length < 2) {
+      return false;
+    }
+    const active = tree.activeBundle || '';
+    for (let i = 0; i < tree.windows.length; i++) {
+      const w = tree.windows[i];
+      if (w.bundleName === active || w.bundleName === 'com.ohos.sceneboard') {
+        continue;
+      }
+      if (w.bounds.width >= tree.screenWidth * 0.4 && w.bounds.height >= tree.screenHeight * 0.3) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static populateActiveWindowMeta(tree: UiTreeParseResult, capsuleVisible: boolean = false): UiTreeParseResult {
     let activeBundle = '';
     let activePagePath = '';
     let activeWindowBounds: UiBounds | undefined = undefined;
@@ -406,9 +521,7 @@ export class UiLayoutParser {
           activeBundle = w.bundleName;
           activePagePath = w.pagePath;
           activeWindowBounds = w.bounds;
-          if (w.focused) {
-            break;
-          }
+          if (w.focused) break;
         }
       }
     }
@@ -430,7 +543,9 @@ export class UiLayoutParser {
       activeBundle: activeBundle,
       activePagePath: activePagePath,
       activeWindowBounds: activeWindowBounds,
-      overlayExcludeBounds: UiLayoutParser.extractOverlayExcludeBounds(tree.windows, activeBundle),
+      overlayExcludeBounds: UiLayoutParser.extractOverlayExcludeBounds(
+        tree.windows, tree.nodes, activeBundle, tree.screenWidth, tree.screenHeight, capsuleVisible
+      ),
       treeQuality: UiLayoutParser.computeTreeQuality(tree.nodes),
       totalVisited: tree.totalVisited,
       screenWidth: tree.screenWidth,
@@ -438,46 +553,47 @@ export class UiLayoutParser {
     };
   }
 
-  private static isStatusBarWindow(w: UiWindowInfo): boolean {
-    return w.bundleName === 'com.ohos.sceneboard' && (w.bounds.height <= 200 || w.bounds.bottom <= 220);
-  }
-
   private static selectSceneboardSheetWindow(windows: UiWindowInfo[]): UiWindowInfo | undefined {
-    const sheets = windows.filter(w =>
+    const sheets = windows.filter((w: UiWindowInfo) =>
       w.bundleName === 'com.ohos.sceneboard' && !UiLayoutParser.isStatusBarWindow(w)
     );
-    if (sheets.length === 0) {
-      return undefined;
-    }
-    const sorted = sheets.slice().sort((a, b) => {
-      if (a.focused !== b.focused) {
-        return a.focused ? -1 : 1;
-      }
-      if (a.bounds.height !== b.bounds.height) {
-        return b.bounds.height - a.bounds.height;
-      }
+    if (sheets.length === 0) return undefined;
+    sheets.sort((a: UiWindowInfo, b: UiWindowInfo) => {
+      if (a.focused !== b.focused) return a.focused ? -1 : 1;
+      if (a.bounds.height !== b.bounds.height) return b.bounds.height - a.bounds.height;
       return b.interactiveCount - a.interactiveCount;
     });
-    return sorted[0];
+    return sheets[0];
   }
 
-  static filterToTargetWindow(tree: UiTreeParseResult, bundleName?: string): UiTreeParseResult {
+  static filterToTargetWindow(
+    tree: UiTreeParseResult,
+    bundleName?: string,
+    capsuleVisible: boolean = false,
+    pipWindowId: string = ''
+  ): UiTreeParseResult {
     const requested = (bundleName ?? '').trim();
+    const stripped = UiLayoutParser.stripSelfOverlay(tree, requested, capsuleVisible, pipWindowId);
+    const cleanNodes = stripped.nodes;
+    const cleanWindows = stripped.windows;
+    const excludeBounds = stripped.excludeBounds;
+
     if (requested.length > 0) {
       if (requested === 'com.ohos.sceneboard' || requested.toLowerCase().includes('sceneboard')) {
-        const sheetWin = UiLayoutParser.selectSceneboardSheetWindow(tree.windows);
+        const sheetWin = UiLayoutParser.selectSceneboardSheetWindow(cleanWindows);
         if (sheetWin) {
-          const sheetNodes = tree.nodes.filter(n =>
+          const sheetNodes = cleanNodes.filter((n: UiNode) =>
             n.bundleName === sheetWin.bundleName &&
             (sheetWin.hostWindowId.length === 0 || n.hostWindowId === sheetWin.hostWindowId)
           );
           if (sheetNodes.length > 0) {
             return {
               nodes: sheetNodes,
-              windows: tree.windows,
+              windows: cleanWindows,
               activeBundle: sheetWin.bundleName,
               activePagePath: sheetWin.pagePath,
               activeWindowBounds: sheetWin.bounds,
+              overlayExcludeBounds: excludeBounds,
               treeQuality: UiLayoutParser.computeTreeQuality(sheetNodes),
               totalVisited: tree.totalVisited,
               screenWidth: tree.screenWidth,
@@ -486,7 +602,9 @@ export class UiLayoutParser {
           }
         }
       } else {
-        const filtered = tree.nodes.filter(n => n.bundleName === requested || n.bundleName.includes(requested));
+        const filtered = cleanNodes.filter((n: UiNode) =>
+          n.bundleName === requested || n.bundleName.includes(requested)
+        );
         if (filtered.length > 0) {
           let matchedPage = '';
           for (let i = 0; i < filtered.length; i++) {
@@ -495,14 +613,16 @@ export class UiLayoutParser {
               break;
             }
           }
-          const winMatch = tree.windows.find(w => w.bundleName === requested || w.bundleName.includes(requested));
+          const winMatch = cleanWindows.find((w: UiWindowInfo) =>
+            w.bundleName === requested || w.bundleName.includes(requested)
+          );
           return {
             nodes: filtered,
-            windows: tree.windows,
+            windows: cleanWindows,
             activeBundle: filtered[0].bundleName,
             activePagePath: matchedPage.length > 0 ? matchedPage : (winMatch ? winMatch.pagePath : ''),
             activeWindowBounds: winMatch ? winMatch.bounds : UiLayoutParser.computeBoundingBox(filtered),
-            overlayExcludeBounds: UiLayoutParser.extractOverlayExcludeBounds(tree.windows, filtered[0].bundleName),
+            overlayExcludeBounds: excludeBounds,
             treeQuality: UiLayoutParser.computeTreeQuality(filtered),
             totalVisited: tree.totalVisited,
             screenWidth: tree.screenWidth,
@@ -510,23 +630,21 @@ export class UiLayoutParser {
           };
         }
       }
-      // Fall through: requested bundle might have triggered a system sheet (e.g. sceneboard clone selector "选择打开方式")
     }
 
-    // Isolate target app window when multiple split/system windows exist
-    const nonSystemWindows = tree.windows.filter(w =>
+    const nonSystem = cleanWindows.filter((w: UiWindowInfo) =>
       w.bundleName !== 'com.shuwei.shellbridge' && w.bundleName !== 'com.ohos.sceneboard'
     );
     let targetWin: UiWindowInfo | undefined = undefined;
-    if (nonSystemWindows.length > 0) {
-      targetWin = nonSystemWindows.find(w => w.focused) ||
-        nonSystemWindows.slice().sort((a, b) => b.interactiveCount - a.interactiveCount)[0];
-    } else if (tree.windows.length > 0) {
-      targetWin = UiLayoutParser.selectSceneboardSheetWindow(tree.windows);
+    if (nonSystem.length > 0) {
+      targetWin = nonSystem.find((w: UiWindowInfo) => w.focused) ||
+        nonSystem.slice().sort((a: UiWindowInfo, b: UiWindowInfo) => b.interactiveCount - a.interactiveCount)[0];
+    } else if (cleanWindows.length > 0) {
+      targetWin = UiLayoutParser.selectSceneboardSheetWindow(cleanWindows);
     }
 
     if (targetWin) {
-      const winNodes = tree.nodes.filter(n =>
+      const winNodes = cleanNodes.filter((n: UiNode) =>
         n.bundleName === targetWin!.bundleName &&
         (targetWin!.bundleName !== 'com.ohos.sceneboard' ||
           targetWin!.hostWindowId.length === 0 ||
@@ -535,11 +653,11 @@ export class UiLayoutParser {
       if (winNodes.length > 0) {
         return {
           nodes: winNodes,
-          windows: tree.windows,
+          windows: cleanWindows,
           activeBundle: targetWin.bundleName,
           activePagePath: targetWin.pagePath,
           activeWindowBounds: targetWin.bounds,
-          overlayExcludeBounds: UiLayoutParser.extractOverlayExcludeBounds(tree.windows, targetWin.bundleName),
+          overlayExcludeBounds: excludeBounds,
           treeQuality: UiLayoutParser.computeTreeQuality(winNodes),
           totalVisited: tree.totalVisited,
           screenWidth: tree.screenWidth,
@@ -548,7 +666,21 @@ export class UiLayoutParser {
       }
     }
 
-    return UiLayoutParser.populateActiveWindowMeta(tree);
+    const fallbackTree: UiTreeParseResult = {
+      nodes: cleanNodes,
+      windows: cleanWindows,
+      activeBundle: '',
+      activePagePath: '',
+      activeWindowBounds: undefined,
+      overlayExcludeBounds: excludeBounds,
+      treeQuality: UiLayoutParser.computeTreeQuality(cleanNodes),
+      totalVisited: tree.totalVisited,
+      screenWidth: tree.screenWidth,
+      screenHeight: tree.screenHeight
+    };
+    const populated = UiLayoutParser.populateActiveWindowMeta(fallbackTree, capsuleVisible);
+    populated.overlayExcludeBounds = excludeBounds;
+    return populated;
   }
 
   private static labelMatchesExact(node: UiNode, targetLower: string): boolean {
@@ -564,15 +696,11 @@ export class UiLayoutParser {
   }
 
   static filterNodes(nodes: UiNode[], query: UiNodeQuery): UiNode[] {
-    // Direct ref matching (@N or N) takes highest precedence
     if (query.ref !== undefined && query.ref !== null) {
-      const rawRef = String(query.ref).trim().replace(/^@/, '');
-      const refIndex = parseInt(rawRef, 10);
+      const refIndex = parseInt(String(query.ref).trim().replace(/^@/, ''), 10);
       if (Number.isFinite(refIndex)) {
         const direct = nodes.filter((n: UiNode) => n.index === refIndex);
-        if (direct.length > 0) {
-          return direct;
-        }
+        if (direct.length > 0) return direct;
       }
     }
 
@@ -582,21 +710,11 @@ export class UiLayoutParser {
     const targetType = (query.nodeType ?? '').trim().toLowerCase();
 
     const candidates = nodes.filter((node: UiNode) => {
-      if (query.clickableOnly === true && !node.clickable) {
-        return false;
-      }
-      if (query.scrollableOnly === true && !node.scrollable) {
-        return false;
-      }
-      if (targetId.length > 0 && !node.id.toLowerCase().includes(targetId)) {
-        return false;
-      }
-      if (targetType.length > 0 && !node.type.toLowerCase().includes(targetType)) {
-        return false;
-      }
-      if (exactText.length > 0 && !UiLayoutParser.labelContains(node, exactText)) {
-        return false;
-      }
+      if (query.clickableOnly === true && !node.clickable) return false;
+      if (query.scrollableOnly === true && !node.scrollable) return false;
+      if (targetId.length > 0 && !node.id.toLowerCase().includes(targetId)) return false;
+      if (targetType.length > 0 && !node.type.toLowerCase().includes(targetType)) return false;
+      if (exactText.length > 0 && !UiLayoutParser.labelContains(node, exactText)) return false;
       if (containsText.length > 0 &&
         !UiLayoutParser.labelContains(node, containsText) &&
         !node.id.toLowerCase().includes(containsText)) {
@@ -605,84 +723,46 @@ export class UiLayoutParser {
       return true;
     });
 
-    // Rank best interactive & exact matches first
     candidates.sort((a: UiNode, b: UiNode) => {
       const scoreNode = (n: UiNode): number => {
         let score = 0;
-        if (exactText.length > 0 && UiLayoutParser.labelMatchesExact(n, exactText)) {
-          score += 100;
-        }
-        if (targetId.length > 0 && n.id.toLowerCase() === targetId) {
-          score += 80;
-        }
-        if (n.enabled) {
-          score += 20;
-        }
-        if (n.clickable) {
-          score += 15;
-        }
+        if (exactText.length > 0 && UiLayoutParser.labelMatchesExact(n, exactText)) score += 100;
+        if (targetId.length > 0 && n.id.toLowerCase() === targetId) score += 80;
+        if (n.enabled) score += 20;
+        if (n.clickable) score += 15;
         return score;
       };
       const diff = scoreNode(b) - scoreNode(a);
-      if (diff !== 0) {
-        return diff;
-      }
-      return a.index - b.index;
+      return diff !== 0 ? diff : (a.index - b.index);
     });
-
     return candidates;
   }
 
   static formatNodeLine(node: UiNode): string {
     const parts: string[] = [`@${node.index}`, `[${node.type}]`];
-    if (node.text.length > 0) {
-      parts.push(`text="${node.text}"`);
-    }
-    if (node.hint.length > 0) {
-      parts.push(`hint="${node.hint}"`);
-    }
-    if (node.description.length > 0) {
-      parts.push(`desc="${node.description}"`);
-    }
-    if (node.id.length > 0) {
-      parts.push(`id="${node.id}"`);
-    }
+    if (node.text.length > 0) parts.push(`text="${node.text}"`);
+    if (node.hint.length > 0) parts.push(`hint="${node.hint}"`);
+    if (node.description.length > 0) parts.push(`desc="${node.description}"`);
+    if (node.id.length > 0) parts.push(`id="${node.id}"`);
     parts.push(`center=(${node.bounds.cx},${node.bounds.cy})`);
     parts.push(`bounds=${node.bounds.raw}`);
     const flags: string[] = [];
-    if (node.clickable) {
-      flags.push('clickable');
-    }
-    if (node.longClickable) {
-      flags.push('longClickable');
-    }
-    if (node.scrollable) {
-      flags.push('scrollable');
-    }
-    if (node.focused) {
-      flags.push('focused');
-    }
-    if (node.selected) {
-      flags.push('selected');
-    }
-    if (node.checked) {
-      flags.push('checked');
-    }
-    if (!node.enabled) {
-      flags.push('disabled');
-    }
-    if (flags.length > 0) {
-      parts.push(flags.join(','));
-    }
+    if (node.clickable) flags.push('clickable');
+    if (node.longClickable) flags.push('longClickable');
+    if (node.scrollable) flags.push('scrollable');
+    if (node.focused) flags.push('focused');
+    if (node.selected) flags.push('selected');
+    if (node.checked) flags.push('checked');
+    if (!node.enabled) flags.push('disabled');
+    if (flags.length > 0) parts.push(flags.join(','));
     return parts.join(' ');
   }
 
   static formatSummary(tree: UiTreeParseResult, filtered: UiNode[], maxItems: number = 100): string {
     const appLabel = tree.activeBundle || 'unknown';
     const pageLabel = tree.activePagePath || 'unknown';
-    const qualityLabel = tree.treeQuality || 'full';
     const lines: string[] = [
-      `Screen: ${tree.screenWidth}x${tree.screenHeight} | App: ${appLabel} | Page: ${pageLabel} | TreeQuality: ${qualityLabel} | Matched: ${filtered.length}/${tree.totalVisited}`
+      `Screen: ${tree.screenWidth}x${tree.screenHeight} | App: ${appLabel} | Page: ${pageLabel} | TreeQuality: ${tree.treeQuality} | Matched: ${filtered.length}/${tree.totalVisited}`
     ];
     if (tree.windows && tree.windows.length > 1) {
       const winParts: string[] = [];

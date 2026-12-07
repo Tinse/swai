@@ -55,7 +55,7 @@ export class RunCodeTool {
       ),
       'timeout_ms': new ToolProperty(
         'number',
-        'Optional execution time budget in milliseconds (100-60000, default: 15000).'
+        'Optional execution time budget in milliseconds (100-120000, default: 15000).'
       )
     };
     const params = new ToolParameters(props);
@@ -75,8 +75,8 @@ export class RunCodeTool {
     if (rounded < 100) {
       return 100;
     }
-    if (rounded > 60000) {
-      return 60000;
+    if (rounded > 120000) {
+      return 120000;
     }
     return rounded;
   }

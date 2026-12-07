@@ -14,18 +14,42 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { liveViewManager } from '@kit.LiveViewKit';
 import { notificationManager } from '@kit.NotificationKit';
 import dataPreferences from '@ohos.data.preferences';
+import fs from '@ohos.file.fs';
 import hilog from '@ohos.hilog';
-import { AppKnowledgeBase } from '../agent/knowledge/AppKnowledgeBase';
+
+const KNOWN_APP_LABELS: Record<string, string> = {
+  'com.tencent.wechat': '微信',
+  'com.xingin.xhs_hos': '小红书',
+  'com.ss.feishu': '飞书',
+  'com.alipay.mobile.client': '支付宝',
+  'com.huawei.hmos.notepad': '备忘录',
+  'com.huawei.hmos.settings': '系统设置',
+  'com.sankuai.hmeituan': '美团',
+  'com.taobao.taobao4hmos': '淘宝',
+  'com.luna.hm.music': '汽水音乐'
+};
 
 const DOMAIN: number = 0x3206;
 const TAG: string = 'ThinkingCapsule';
 const PREF_STORE: string = 'swshell_capsule';
 const PREF_KEY_ENABLED: string = 'capsule_enabled';
+const PREF_KEY_SIZE: string = 'capsule_size_mode';
+const PREF_KEY_DISPLAY: string = 'capsule_display_mode';
 const LIVE_VIEW_ID: number = 9051;
 const NOTIFICATION_ID: number = 291;
 const DONE_AUTO_DISMISS_SEC: number = 6;
 const ERROR_AUTO_DISMISS_SEC: number = 8;
 const SAFETY_IDLE_TIMEOUT_MS: number = 25000;
+const DEFAULT_INTERACTIVE_HINT: string = '轻点可暂停/返回 · 拖至边缘收起';
+
+export type CapsuleSizeMode = 'compact' | 'standard' | 'large';
+export type CapsuleDisplayMode = 'pip_and_live' | 'live_only';
+
+interface CapsuleDimensionSpec {
+  width: number;
+  height: number;
+  defaultSizeType: number;
+}
 
 export interface CapsuleScreenRect {
   left: number;
@@ -37,35 +61,52 @@ export interface CapsuleScreenRect {
 export class CapsuleUiParams {
   badgeLabel: string = '执行中';
   headline: string = '准备执行任务';
-  subtext: string = '后台保活运行中 · 点击返回 Swai';
+  prevStep: string = '';
+  subtext: string = DEFAULT_INTERACTIVE_HINT;
   appLabel: string = '';
   stepCount: number = 0;
   elapsedSec: number = 0;
+  progressPct: number = 18;
   animTick: number = 0;
-  status: string = 'running'; // 'running' | 'done' | 'error'
+  status: string = 'running'; // 'thinking' | 'running' | 'deciding' | 'confirm' | 'done' | 'error'
 
   clone(): CapsuleUiParams {
     const copy = new CapsuleUiParams();
     copy.badgeLabel = this.badgeLabel;
     copy.headline = this.headline;
+    copy.prevStep = this.prevStep;
     copy.subtext = this.subtext;
     copy.appLabel = this.appLabel;
     copy.stepCount = this.stepCount;
     copy.elapsedSec = this.elapsedSec;
+    copy.progressPct = this.progressPct;
     copy.animTick = this.animTick;
     copy.status = this.status;
     return copy;
   }
 }
 
+function isActiveCapsuleStatus(status: string): boolean {
+  return status === 'running' || status === 'thinking' || status === 'deciding' || status === 'confirm';
+}
+
 function capsuleBgColors(status: string): Array<[ResourceColor, number]> {
   if (status === 'done') {
-    return [['#071A14', 0.0], ['#0A1210', 0.65], ['#0C241C', 1.0]];
+    return [['#061D17', 0.0], ['#091311', 0.58], ['#0B261E', 1.0]];
   }
   if (status === 'error') {
-    return [['#1F0B10', 0.0], ['#12090C', 0.65], ['#260E15', 1.0]];
+    return [['#210A11', 0.0], ['#13090C', 0.58], ['#2A0E17', 1.0]];
   }
-  return [['#0A0D14', 0.0], ['#0E131E', 0.65], ['#111827', 1.0]];
+  if (status === 'confirm') {
+    return [['#221606', 0.0], ['#151009', 0.58], ['#2B1B07', 1.0]];
+  }
+  if (status === 'thinking') {
+    return [['#110E24', 0.0], ['#0D101E', 0.58], ['#171433', 1.0]];
+  }
+  if (status === 'deciding') {
+    return [['#081829', 0.0], ['#0B1320', 0.58], ['#0C2338', 1.0]];
+  }
+  return [['#08141E', 0.0], ['#0B111C', 0.58], ['#0F1D2C', 1.0]];
 }
 
 function capsuleAccentColor(status: string): string {
@@ -75,17 +116,35 @@ function capsuleAccentColor(status: string): string {
   if (status === 'error') {
     return '#F43F5E';
   }
+  if (status === 'confirm') {
+    return '#F59E0B';
+  }
+  if (status === 'thinking') {
+    return '#818CF8';
+  }
+  if (status === 'deciding') {
+    return '#38BDF8';
+  }
   return '#22D3EE';
 }
 
 function capsulePillBg(status: string): string {
   if (status === 'done') {
-    return '#2210B981';
+    return '#2410B981';
   }
   if (status === 'error') {
-    return '#22F43F5E';
+    return '#24F43F5E';
   }
-  return '#1F22D3EE';
+  if (status === 'confirm') {
+    return '#29F59E0B';
+  }
+  if (status === 'thinking') {
+    return '#26818CF8';
+  }
+  if (status === 'deciding') {
+    return '#2638BDF8';
+  }
+  return '#2222D3EE';
 }
 
 function capsulePillColor(status: string): string {
@@ -95,7 +154,38 @@ function capsulePillColor(status: string): string {
   if (status === 'error') {
     return '#FB7185';
   }
+  if (status === 'confirm') {
+    return '#FCD34D';
+  }
+  if (status === 'thinking') {
+    return '#A5B4FC';
+  }
+  if (status === 'deciding') {
+    return '#7DD3FC';
+  }
   return '#67E8F9';
+}
+
+function capsuleSubtextColor(status: string): string {
+  if (status === 'done') {
+    return '#6EE7B7';
+  }
+  if (status === 'confirm') {
+    return '#FDE68A';
+  }
+  if (status === 'error') {
+    return '#FDA4AF';
+  }
+  return '#94A3B8';
+}
+
+function computeProgressWidth(params: CapsuleUiParams): string {
+  if (params.status === 'done' || params.status === 'error' || params.status === 'confirm') {
+    return '100%';
+  }
+  const base = Math.max(14, Math.min(92, params.progressPct));
+  const shimmer = (params.animTick % 3) * 3;
+  return `${Math.min(96, base + shimmer)}%`;
 }
 
 function formatMetaCounter(stepCount: number, elapsedSec: number): string {
@@ -116,105 +206,129 @@ function formatMetaCounter(stepCount: number, elapsedSec: number): string {
 @Builder
 function ThinkingCapsuleBuilder(params: CapsuleUiParams) {
   Stack({ alignContent: Alignment.TopStart }) {
-    // Subtle top-right radial ambient glow
+    // Top-right soft ambient aura matching live semantic state
     Row()
-      .width(120)
-      .height(56)
-      .borderRadius(60)
+      .width(180)
+      .height(74)
+      .borderRadius(74)
       .backgroundColor(capsulePillBg(params.status))
-      .opacity(0.45)
-      .position({ x: '62%', y: -24 })
+      .opacity(0.55)
+      .position({ x: '56%', y: -32 })
 
-    Column({ space: 6 }) {
-      // Top telemetry bar: status pulse + label + app + monospace counter
-      Row({ space: 6 }) {
-        // Status indicator
+    // Subtle top specular glass highlight edge
+    Row()
+      .width('100%')
+      .height(1.5)
+      .backgroundColor('#2EFFFFFF')
+
+    Column({ space: 8 }) {
+      // Top telemetry bar: breathing status indicator + semantic badge + app chip + counter
+      Row({ space: 8 }) {
         if (params.status === 'done') {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
-            .fontSize(15)
+            .fontSize(22)
             .fontColor([capsuleAccentColor(params.status)])
         } else if (params.status === 'error') {
           SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
-            .fontSize(15)
+            .fontSize(22)
+            .fontColor([capsuleAccentColor(params.status)])
+        } else if (params.status === 'confirm') {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
+            .fontSize(22)
+            .fontColor([capsuleAccentColor(params.status)])
+        } else if (params.status === 'deciding') {
+          SymbolGlyph($r('sys.symbol.bolt_filled_on_circle'))
+            .fontSize(22)
             .fontColor([capsuleAccentColor(params.status)])
         } else {
           Stack({ alignContent: Alignment.Center }) {
-            Circle({ width: 14, height: 14 })
+            Circle({ width: params.animTick % 2 === 0 ? 22 : 18, height: params.animTick % 2 === 0 ? 22 : 18 })
               .fill(capsulePillBg(params.status))
-            Circle({ width: 6, height: 6 })
+            Circle({ width: 10, height: 10 })
               .fill(capsuleAccentColor(params.status))
           }
-          .width(15)
-          .height(15)
+          .width(22)
+          .height(22)
         }
 
         Text(params.badgeLabel)
-          .fontSize(10)
+          .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(capsulePillColor(params.status))
-          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+          .padding({ left: 10, right: 10, top: 3, bottom: 3 })
           .backgroundColor(capsulePillBg(params.status))
-          .borderRadius(6)
-          .border({ width: 0.5, color: capsulePillBg(params.status) })
+          .borderRadius(9)
+          .border({ width: 1, color: capsulePillBg(params.status) })
 
         if (params.appLabel.length > 0) {
           Text(params.appLabel)
-            .fontSize(11)
+            .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#94A3B8')
+            .fontColor('#CBD5E1')
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .backgroundColor('#12FFFFFF')
+            .borderRadius(8)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-        } else {
-          Blank().layoutWeight(1)
         }
 
+        Blank().layoutWeight(1)
+
         Text(formatMetaCounter(params.stepCount, params.elapsedSec))
-          .fontSize(10)
+          .fontSize(16)
           .fontFamily('monospace')
           .fontWeight(FontWeight.Medium)
           .fontColor('#CBD5E1')
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .padding({ left: 9, right: 9, top: 3, bottom: 3 })
           .backgroundColor('#14FFFFFF')
-          .borderRadius(6)
-          .border({ width: 0.5, color: '#24FFFFFF' })
+          .borderRadius(8)
+          .border({ width: 1, color: '#22FFFFFF' })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      // Center primary headline
-      Column() {
+      // Center primary action + micro-trail of previous completed step
+      Column({ space: 4 }) {
         Text(params.headline)
-          .fontSize(15)
+          .fontSize(25)
           .fontWeight(FontWeight.Bold)
           .fontColor('#F8FAFC')
-          .lineHeight(20)
+          .lineHeight(32)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+
+        if (params.prevStep.length > 0 && params.status !== 'done' && params.status !== 'error') {
+          Text(`✓ ${params.prevStep}`)
+            .fontSize(16)
+            .fontColor('#94A3B8')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
       }
       .layoutWeight(1)
       .width('100%')
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Start)
 
-      // Bottom hairline progress + micro caption
-      Column({ space: 5 }) {
+      // Bottom smooth progress bar + concise interactive hint
+      Column({ space: 6 }) {
         Row() {
           Row()
-            .width(params.status === 'running' ? `${30 + (params.animTick % 4) * 18}%` : '100%')
-            .height(2)
-            .borderRadius(1)
+            .width(computeProgressWidth(params))
+            .height(5)
+            .borderRadius(3)
             .backgroundColor(capsuleAccentColor(params.status))
         }
         .width('100%')
-        .height(2)
-        .borderRadius(1)
-        .backgroundColor('#1AFFFFFF')
+        .height(5)
+        .borderRadius(3)
+        .backgroundColor('#1CFFFFFF')
 
         Text(params.subtext)
-          .fontSize(10)
-          .fontColor(params.status === 'done' ? '#6EE7B7' : '#64748B')
+          .fontSize(15)
+          .fontColor(capsuleSubtextColor(params.status))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -223,17 +337,19 @@ function ThinkingCapsuleBuilder(params: CapsuleUiParams) {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .padding({ left: 18, right: 18, top: 14, bottom: 13 })
     .justifyContent(FlexAlign.SpaceBetween)
     .alignItems(HorizontalAlign.Start)
   }
   .width('100%')
   .height('100%')
   .linearGradient({
-    angle: 145,
+    angle: 140,
     colors: capsuleBgColors(params.status)
   })
-  .border({ width: 0.8, color: '#24FFFFFF' })
+  .border({ width: 1, color: '#2BFFFFFF' })
+  // Hide all custom capsule nodes from AAMS / `uitest dumpLayout` so status text never pollutes UI trees.
+  .accessibilityLevel('no-hide-descendants')
 }
 
 class ThinkingCapsuleNodeController extends NodeController {
@@ -273,6 +389,10 @@ export class ThinkingCapsuleManager {
   private context: common.UIAbilityContext | null = null;
   private uiContext: UIContext | null = null;
   private enabled: boolean = true;
+  private sizeMode: CapsuleSizeMode = 'standard';
+  private displayMode: CapsuleDisplayMode = 'pip_and_live';
+  private abortRequested: boolean = false;
+  private stopRequestHandler: (() => void) | null = null;
   private inBackground: boolean = false;
   private turnActive: boolean = false;
   private automationActive: boolean = false;
@@ -302,7 +422,9 @@ export class ThinkingCapsuleManager {
   private pipCreating: boolean = false;
   private pipStarting: boolean = false;
   private pipActive: boolean = false;
+  private pipWindowId: string = '';
   private observedOverlayRects: CapsuleScreenRect[] = [];
+  private lastWrittenStateJson: string = '';
   private temporarilyHidden: boolean = false;
 
   // Tier 3: Ongoing / completion notification fallback
@@ -319,11 +441,137 @@ export class ThinkingCapsuleManager {
       const store = await dataPreferences.getPreferences(context, { name: PREF_STORE });
       const saved = await store.get(PREF_KEY_ENABLED, true);
       this.enabled = saved !== false;
+      const savedSize = await store.get(PREF_KEY_SIZE, 'standard');
+      if (savedSize === 'compact' || savedSize === 'standard' || savedSize === 'large') {
+        this.sizeMode = savedSize;
+      }
+      const savedDisplay = await store.get(PREF_KEY_DISPLAY, 'pip_and_live');
+      if (savedDisplay === 'pip_and_live' || savedDisplay === 'live_only') {
+        this.displayMode = savedDisplay;
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'Failed to load capsule preference: %{public}s', JSON.stringify(err));
       this.enabled = true;
     }
+    this.writePiPStateHint();
     this.syncAppStorage();
+  }
+
+  setStopRequestHandler(handler: (() => void) | null): void {
+    this.stopRequestHandler = handler;
+  }
+
+  getSizeMode(): CapsuleSizeMode {
+    return this.sizeMode;
+  }
+
+  getDisplayMode(): CapsuleDisplayMode {
+    return this.displayMode;
+  }
+
+  private resolveDimensionSpec(): CapsuleDimensionSpec {
+    if (this.sizeMode === 'compact') {
+      return { width: 320, height: 180, defaultSizeType: 1 };
+    }
+    if (this.sizeMode === 'large') {
+      return { width: 400, height: 220, defaultSizeType: 2 };
+    }
+    return { width: 360, height: 196, defaultSizeType: 0 };
+  }
+
+  async setSizeMode(next: CapsuleSizeMode): Promise<void> {
+    this.sizeMode = next;
+    if (this.context) {
+      try {
+        const store = await dataPreferences.getPreferences(this.context, { name: PREF_STORE });
+        await store.put(PREF_KEY_SIZE, next);
+        await store.flush();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to save capsule size mode: %{public}s', JSON.stringify(err));
+      }
+    }
+    const spec = this.resolveDimensionSpec();
+    if (this.pipController) {
+      if (this.pipActive || this.pipStarting) {
+        try {
+          this.pipController.updateContentSize(spec.width, spec.height);
+        } catch (_err) {}
+      } else {
+        this.disposePipController();
+        if (this.enabled && this.displayMode !== 'live_only' && this.uiContext) {
+          await this.ensurePipController();
+        }
+      }
+    }
+    this.syncAppStorage();
+  }
+
+  async setDisplayMode(next: CapsuleDisplayMode): Promise<void> {
+    this.displayMode = next;
+    if (this.context) {
+      try {
+        const store = await dataPreferences.getPreferences(this.context, { name: PREF_STORE });
+        await store.put(PREF_KEY_DISPLAY, next);
+        await store.flush();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to save capsule display mode: %{public}s', JSON.stringify(err));
+      }
+    }
+    if (next === 'live_only') {
+      this.setPipAutoStart(false);
+      this.stopPiP();
+      this.disposePipController();
+    } else if (this.enabled && this.uiContext) {
+      await this.ensurePipController();
+    }
+    this.writePiPStateHint();
+    this.syncAppStorage();
+  }
+
+  private disposePipController(): void {
+    if (!this.pipController) {
+      return;
+    }
+    try { this.pipController.off('stateChange'); } catch (_e) {}
+    try { this.pipController.off('controlEvent'); } catch (_e) {}
+    try { this.pipController.off('controlPanelActionEvent'); } catch (_e) {}
+    try { this.pipController.off('pipWindowSizeChange'); } catch (_e) {}
+    this.pipController = null;
+    this.pipActive = false;
+    this.pipStarting = false;
+    this.pipWindowId = '';
+  }
+
+  private syncPipPlaybackControl(isPlaying: boolean): void {
+    if (!this.pipController) {
+      return;
+    }
+    try {
+      this.pipController.updatePiPControlStatus(
+        PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE,
+        isPlaying ? PiPWindow.PiPControlStatus.PLAY : PiPWindow.PiPControlStatus.PAUSE
+      );
+    } catch (_err) {
+      // ignore if unsupported on ROM
+    }
+  }
+
+  private handleUserStopFromPiP(): void {
+    if (this.abortRequested) {
+      return;
+    }
+    hilog.info(DOMAIN, TAG, 'User triggered emergency stop via PiP control button');
+    this.abortRequested = true;
+    this.writePiPStateHint();
+    this.syncPipPlaybackControl(false);
+    if (this.stopRequestHandler) {
+      try {
+        this.stopRequestHandler();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'stopRequestHandler threw: %{public}s', String(err));
+      }
+    }
+    this.onTurnError('已从悬浮窗中止任务');
   }
 
   async bindUIContext(context: common.UIAbilityContext, uiContext: UIContext): Promise<void> {
@@ -341,6 +589,65 @@ export class ThinkingCapsuleManager {
     return this.pipActive || this.pipStarting;
   }
 
+  getPiPWindowId(): string {
+    return (this.pipActive || this.pipStarting) ? this.pipWindowId : '';
+  }
+
+  private writePiPStateHint(): void {
+    if (!this.context || !this.context.filesDir) {
+      return;
+    }
+    const active = this.isCapsuleVisible();
+    const boundsList: number[][] = [];
+    if (active) {
+      for (let i = 0; i < this.observedOverlayRects.length; i++) {
+        const r = this.observedOverlayRects[i];
+        boundsList.push([r.left, r.top, r.right, r.bottom]);
+      }
+    }
+    const payload = JSON.stringify({
+      active: active,
+      windowId: active ? this.pipWindowId : '',
+      excludeBounds: boundsList,
+      abortRequested: this.abortRequested
+    });
+    if (payload === this.lastWrittenStateJson) {
+      return;
+    }
+    this.lastWrittenStateJson = payload;
+    const statePath = `${this.context.filesDir}/.swai_pip_state.json`;
+    try {
+      const f = fs.openSync(statePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(f.fd, payload);
+      } finally {
+        fs.closeSync(f);
+      }
+    } catch (_err) {
+      // non-fatal
+    }
+  }
+
+  private refreshPiPWindowInfo(): void {
+    if (!this.pipController) {
+      return;
+    }
+    try {
+      this.pipController.getPiPWindowInfo().then((info: PiPWindow.PiPWindowInfo) => {
+        if (info && typeof info.windowId === 'number' && info.windowId > 0) {
+          this.pipWindowId = String(info.windowId);
+          hilog.info(DOMAIN, TAG, 'Captured PiP windowId=%{public}s size=%{public}dx%{public}d',
+            this.pipWindowId, info.size?.width ?? 0, info.size?.height ?? 0);
+          this.writePiPStateHint();
+        }
+      }).catch((_err: BusinessError) => {
+        // Older API < 15 or transitional PiP state
+      });
+    } catch (_err) {
+      // ignore
+    }
+  }
+
   updateObservedOverlayBounds(rects: CapsuleScreenRect[]): void {
     if (rects.length > 0) {
       const copies: CapsuleScreenRect[] = [];
@@ -352,6 +659,7 @@ export class ThinkingCapsuleManager {
     } else if (!this.pipActive && !this.pipStarting && !this.temporarilyHidden) {
       this.observedOverlayRects = [];
     }
+    this.writePiPStateHint();
   }
 
   getExcludeBounds(): CapsuleScreenRect[] {
@@ -367,14 +675,18 @@ export class ThinkingCapsuleManager {
   }
 
   pointHitsCapsule(x: number, y: number, pad: number = 18): boolean {
+    return this.getHitCapsuleRect(x, y, pad) !== null;
+  }
+
+  getHitCapsuleRect(x: number, y: number, pad: number = 18): CapsuleScreenRect | null {
     const rects = this.getExcludeBounds();
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i];
       if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) {
-        return true;
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
       }
     }
-    return false;
+    return null;
   }
 
   async temporaryHideForAction(reason: string): Promise<boolean> {
@@ -434,14 +746,17 @@ export class ThinkingCapsuleManager {
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
+    this.abortRequested = false;
     this.automationActive = true;
     this.turnActive = true;
 
     const now = Date.now();
-    if (this.turnStartMs === 0 || this.params.status !== 'running' || now - this.lastActivityMs > 45000) {
+    if (this.turnStartMs === 0 || !isActiveCapsuleStatus(this.params.status) || now - this.lastActivityMs > 45000) {
       this.turnStartMs = now;
       this.params.stepCount = 0;
       this.params.elapsedSec = 0;
+      this.params.prevStep = '';
+      this.params.progressPct = 16;
     }
     this.lastActivityMs = now;
 
@@ -450,19 +765,39 @@ export class ThinkingCapsuleManager {
     this.params.status = 'running';
     this.params.badgeLabel = '执行中';
     this.params.headline = appLabel.length > 0 ? `正在打开 ${appLabel}` : '正在切换目标应用';
-    this.params.subtext = '后台保活运行中 · 点击返回 Swai';
+    this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
+    this.writePiPStateHint();
+    this.syncPipPlaybackControl(true);
 
-    this.setPipAutoStart(true);
+    this.setPipAutoStart(this.displayMode !== 'live_only');
     this.startTicker();
     this.syncSurfaces(true);
     this.syncAppStorage();
+  }
+
+  private pushStepTrail(nextHeadline: string): void {
+    const prev = this.params.headline.trim();
+    if (prev.length > 0 && prev !== nextHeadline &&
+      prev !== '正在理解任务需求' && prev !== '准备执行任务' &&
+      !prev.startsWith('正在分析界面')) {
+      this.params.prevStep = prev.length > 22 ? `${prev.slice(0, 22)}…` : prev;
+    }
+  }
+
+  private bumpProgress(): void {
+    // Asymptotic smooth progress (16% -> 92%) as steps advance
+    const next = Math.round(16 + 76 * (1 - Math.exp(-0.22 * Math.max(1, this.params.stepCount))));
+    this.params.progressPct = Math.max(this.params.progressPct, Math.min(92, next));
   }
 
   onCapsuleEvent(argsJson: string): void {
     let eventName = '';
     let summary = '';
     let errMsg = '';
+    let stepText = '';
+    let prevText = '';
+    let appRaw = '';
     try {
       const parsed = JSON.parse(argsJson || '{}') as Record<string, Object>;
       if (typeof parsed['event'] === 'string') {
@@ -473,6 +808,15 @@ export class ThinkingCapsuleManager {
       }
       if (typeof parsed['error'] === 'string') {
         errMsg = parsed['error'] as string;
+      }
+      if (typeof parsed['step'] === 'string') {
+        stepText = parsed['step'] as string;
+      }
+      if (typeof parsed['prev'] === 'string') {
+        prevText = parsed['prev'] as string;
+      }
+      if (typeof parsed['app'] === 'string') {
+        appRaw = parsed['app'] as string;
       }
     } catch (_err) {
       return;
@@ -488,7 +832,92 @@ export class ThinkingCapsuleManager {
       this.onTurnComplete(summary);
     } else if (eventName === 'turn_error') {
       this.onTurnError(errMsg);
+    } else if (eventName === 'script_step') {
+      this.onScriptStep(stepText || summary, prevText, appRaw);
+    } else if (eventName === 'fast_judge') {
+      this.onFastJudge(summary || stepText);
+    } else if (eventName === 'confirm_required') {
+      this.onConfirmRequired(summary || stepText);
     }
+  }
+
+  onScriptStep(stepText: string, prevText: string = '', appBundle: string = ''): void {
+    if (!this.enabled) {
+      return;
+    }
+    const cleanStep = stepText.replace(/\s+/g, ' ').trim();
+    if (cleanStep.length === 0) {
+      return;
+    }
+    this.clearDismissTimer();
+    this.clearSafetyIdleTimer();
+    this.lastActivityMs = Date.now();
+    this.turnActive = true;
+    this.automationActive = true;
+    if (appBundle.trim().length > 0) {
+      const lbl = this.resolveAppLabel(appBundle);
+      if (lbl.length > 0) {
+        this.params.appLabel = lbl;
+      }
+    }
+    if (prevText.trim().length > 0) {
+      const p = prevText.trim();
+      this.params.prevStep = p.length > 22 ? `${p.slice(0, 22)}…` : p;
+    } else {
+      this.pushStepTrail(cleanStep);
+    }
+    this.params.stepCount += 1;
+    this.bumpProgress();
+    this.params.status = 'running';
+    this.params.badgeLabel = '脚本执行';
+    this.params.headline = cleanStep;
+    this.params.subtext = DEFAULT_INTERACTIVE_HINT;
+    this.nodeController.updateParams(this.params);
+    this.syncPipPlaybackControl(true);
+    if (this.inBackground || this.automationActive || this.pipActive) {
+      this.startTicker();
+      this.syncSurfaces(false);
+    }
+    this.syncAppStorage();
+  }
+
+  onFastJudge(summary: string): void {
+    if (!this.enabled) {
+      return;
+    }
+    const clean = summary.replace(/\s+/g, ' ').trim();
+    this.clearSafetyIdleTimer();
+    this.lastActivityMs = Date.now();
+    this.params.status = 'deciding';
+    this.params.badgeLabel = '快速判断';
+    this.params.headline = clean.length > 0 ? clean : '正在快速判断当前页面状态';
+    this.params.subtext = 'System One 毫秒级分支判定中';
+    this.nodeController.updateParams(this.params);
+    if (this.inBackground || this.automationActive || this.pipActive) {
+      this.syncSurfaces(false);
+    }
+    this.syncAppStorage();
+  }
+
+  onConfirmRequired(summary: string): void {
+    if (!this.enabled) {
+      return;
+    }
+    const clean = summary.replace(/\s+/g, ' ').trim();
+    this.clearDismissTimer();
+    this.clearSafetyIdleTimer();
+    this.lastActivityMs = Date.now();
+    this.params.status = 'confirm';
+    this.params.badgeLabel = '待你确认';
+    this.params.headline = clean.length > 0 ? clean : '涉及敏感操作，请确认后继续';
+    this.params.subtext = '轻点悬浮窗返回 Swai 确认操作';
+    this.params.progressPct = 100;
+    this.nodeController.updateParams(this.params);
+    this.syncPipPlaybackControl(false);
+    if (this.inBackground || this.automationActive || this.pipActive) {
+      this.syncSurfaces(true);
+    }
+    this.syncAppStorage();
   }
 
   onTurnStart(): void {
@@ -498,19 +927,24 @@ export class ThinkingCapsuleManager {
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
+    this.abortRequested = false;
 
     const now = Date.now();
     this.turnActive = true;
     this.turnStartMs = now;
     this.lastActivityMs = now;
-    this.params.status = 'running';
+    this.params.status = 'thinking';
     this.params.badgeLabel = '思考中';
     this.params.stepCount = 0;
     this.params.elapsedSec = 0;
+    this.params.progressPct = 14;
+    this.params.prevStep = '';
     this.params.appLabel = '';
     this.params.headline = '正在理解任务需求';
-    this.params.subtext = '后台保活运行中 · 点击返回 Swai';
+    this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
+    this.writePiPStateHint();
+    this.syncPipPlaybackControl(true);
 
     if (this.inBackground || this.automationActive || this.pipActive) {
       this.startTicker();
@@ -531,10 +965,10 @@ export class ThinkingCapsuleManager {
       return;
     }
     this.lastActivityMs = Date.now();
-    this.params.status = 'running';
+    this.params.status = 'thinking';
     this.params.badgeLabel = '思考中';
     this.params.headline = this.params.stepCount > 0 ? '正在分析界面并规划下一步' : '正在规划执行步骤';
-    this.params.subtext = '后台保活运行中 · 点击返回 Swai';
+    this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
     if (this.inBackground || this.automationActive || this.pipActive) {
       this.syncSurfaces(false);
@@ -564,9 +998,12 @@ export class ThinkingCapsuleManager {
     const now = Date.now();
     if (!this.turnActive || this.turnStartMs === 0 || now - this.lastActivityMs > 45000) {
       this.turnActive = true;
+      this.abortRequested = false;
       this.turnStartMs = now;
       this.params.stepCount = 0;
       this.params.elapsedSec = 0;
+      this.params.prevStep = '';
+      this.params.progressPct = 16;
       if (this.activeToolDepth === 0 && !this.automationActive) {
         this.params.appLabel = '';
       }
@@ -575,15 +1012,26 @@ export class ThinkingCapsuleManager {
     this.lastActivityMs = now;
 
     const stepDesc = this.formatToolStep(toolName, argsJson);
+    this.pushStepTrail(stepDesc);
     this.params.stepCount += 1;
-    this.params.status = 'running';
-    this.params.badgeLabel = '执行中';
+    this.bumpProgress();
+    if (toolName === 'jev_decide') {
+      this.params.status = 'deciding';
+      this.params.badgeLabel = '快速判断';
+    } else if (toolName === 'offline_code' || toolName === 'run_code') {
+      this.params.status = 'running';
+      this.params.badgeLabel = '脚本执行';
+    } else {
+      this.params.status = 'running';
+      this.params.badgeLabel = '执行中';
+    }
     this.params.headline = stepDesc;
-    this.params.subtext = '后台保活运行中 · 点击返回 Swai';
+    this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
+    this.syncPipPlaybackControl(true);
 
     if (this.inBackground || this.automationActive || this.pipActive) {
-      this.setPipAutoStart(true);
+      this.setPipAutoStart(this.displayMode !== 'live_only');
       this.startTicker();
       this.syncSurfaces(false);
     }
@@ -716,16 +1164,18 @@ export class ThinkingCapsuleManager {
       return;
     }
     if (this.turnActive || this.automationActive || this.activeToolDepth > 0) {
-      if (this.params.status !== 'running') {
+      if (!isActiveCapsuleStatus(this.params.status)) {
         this.params.status = 'running';
         this.params.badgeLabel = '执行中';
       }
       if (this.params.headline.length === 0) {
         this.params.headline = '后台继续执行任务';
       }
-      this.params.subtext = '后台保活运行中 · 点击返回 Swai';
+      this.params.subtext = this.params.status === 'confirm'
+        ? '轻点悬浮窗返回 Swai 确认操作'
+        : DEFAULT_INTERACTIVE_HINT;
       this.nodeController.updateParams(this.params);
-      this.setPipAutoStart(true);
+      this.setPipAutoStart(this.displayMode !== 'live_only');
       this.startTicker();
       this.syncSurfaces(true);
     }
@@ -738,21 +1188,14 @@ export class ThinkingCapsuleManager {
     this.automationActive = false;
     this.activeToolDepth = 0;
     await this.stopAllSurfaces();
-    if (this.pipController) {
-      try {
-        this.pipController.off('stateChange');
-      } catch (_err) {
-        // ignore
-      }
-      this.pipController = null;
-    }
+    this.disposePipController();
     this.xComponentNode = null;
     this.uiContext = null;
     this.syncAppStorage();
   }
 
   private async ensurePipController(): Promise<void> {
-    if (!this.enabled || !this.context || !this.uiContext) {
+    if (!this.enabled || this.displayMode === 'live_only' || !this.context || !this.uiContext) {
       return;
     }
     if (this.pipController !== null || this.pipCreating) {
@@ -777,16 +1220,22 @@ export class ThinkingCapsuleManager {
           type: XComponentType.SURFACE,
           controller: this.xComponentController
         });
+        try {
+          this.xComponentNode.attribute.accessibilityLevel('no-hide-descendants');
+        } catch (_accErr) {
+          // ignore if unsupported on older ROM
+        }
       }
+      const spec = this.resolveDimensionSpec();
       const config: PiPWindow.PiPConfiguration = {
         context: this.context,
         componentController: this.xComponentController,
         templateType: PiPWindow.PiPTemplateType.VIDEO_LIVE,
-        contentWidth: 440,
-        contentHeight: 168,
-        defaultWindowSizeType: 1,
+        contentWidth: spec.width,
+        contentHeight: spec.height,
+        defaultWindowSizeType: spec.defaultSizeType,
         cornerAdsorptionEnabled: true,
-        controlGroups: [],
+        controlGroups: [PiPWindow.VideoLiveControlGroup.VIDEO_PLAY_PAUSE],
         customUIController: this.nodeController
       };
       const controller = await PiPWindow.create(config, this.xComponentNode);
@@ -796,9 +1245,13 @@ export class ThinkingCapsuleManager {
         hilog.info(DOMAIN, TAG, 'PiP stateChange=%{public}d reason=%{public}s', state, reason);
         if (state === PiPWindow.PiPState.ABOUT_TO_START) {
           this.pipStarting = true;
+          this.writePiPStateHint();
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipStarting = false;
           this.pipActive = true;
+          this.syncPipPlaybackControl(this.turnActive || this.automationActive);
+          this.refreshPiPWindowInfo();
+          this.writePiPStateHint();
         } else if (
           state === PiPWindow.PiPState.STOPPED ||
           state === PiPWindow.PiPState.ABOUT_TO_STOP ||
@@ -806,15 +1259,47 @@ export class ThinkingCapsuleManager {
         ) {
           this.pipStarting = false;
           this.pipActive = false;
+          this.pipWindowId = '';
           if (state === PiPWindow.PiPState.STOPPED && !this.temporarilyHidden) {
             this.observedOverlayRects = [];
             this.clearDismissTimer();
             this.stopTicker();
           }
+          this.writePiPStateHint();
         }
         this.syncAppStorage();
       });
-      hilog.info(DOMAIN, TAG, 'PiP thinking capsule controller ready');
+      try {
+        controller.on('controlEvent', (control: PiPWindow.ControlEventParam) => {
+          if (control && control.controlType === PiPWindow.PiPControlType.VIDEO_PLAY_PAUSE) {
+            if (control.status === PiPWindow.PiPControlStatus.PAUSE) {
+              this.handleUserStopFromPiP();
+            } else if (control.status === PiPWindow.PiPControlStatus.PLAY && !this.turnActive) {
+              this.syncPipPlaybackControl(false);
+            }
+          }
+        });
+      } catch (_ctrlErr) {
+        // Fallback for ROMs supporting only controlPanelActionEvent
+      }
+      try {
+        controller.on('controlPanelActionEvent', (event: PiPWindow.PiPActionEventType, status?: number) => {
+          if (event === 'playbackStateChanged' && status === 0) {
+            this.handleUserStopFromPiP();
+          }
+        });
+      } catch (_panelErr) {
+        // ignore
+      }
+      try {
+        controller.on('pipWindowSizeChange', (_size: PiPWindow.PiPWindowSize) => {
+          this.refreshPiPWindowInfo();
+        });
+      } catch (_sizeErr) {
+        // ignore
+      }
+      hilog.info(DOMAIN, TAG, 'PiP thinking capsule controller ready (size=%{public}s %{public}dx%{public}d)',
+        this.sizeMode, spec.width, spec.height);
     } catch (err) {
       const bErr = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'Failed to create PiP capsule controller: code=%{public}d msg=%{public}s',
@@ -830,7 +1315,7 @@ export class ThinkingCapsuleManager {
       return;
     }
     try {
-      this.pipController.setAutoStartEnabled(flag);
+      this.pipController.setAutoStartEnabled(flag && this.displayMode !== 'live_only');
     } catch (_err) {
       // ignore
     }
@@ -843,7 +1328,7 @@ export class ThinkingCapsuleManager {
    * is already too late.
    */
   async waitUntilCapsuleReadyForBackground(): Promise<void> {
-    if (!this.enabled || !this.context || !this.uiContext || this.inBackground) {
+    if (!this.enabled || this.displayMode === 'live_only' || !this.context || !this.uiContext || this.inBackground) {
       return;
     }
     if (this.pipActive) {
@@ -856,7 +1341,7 @@ export class ThinkingCapsuleManager {
   }
 
   private ensurePiPStarted(): Promise<void> {
-    if (!this.enabled || !this.pipController || this.pipActive || this.pipStarting) {
+    if (!this.enabled || this.displayMode === 'live_only' || !this.pipController || this.pipActive || this.pipStarting) {
       return Promise.resolve();
     }
     // WMS rejects PiP creation unless the main window is shown, which is never the case once
@@ -869,12 +1354,17 @@ export class ThinkingCapsuleManager {
       this.pipStarting = false;
       this.pipActive = true;
       hilog.info(DOMAIN, TAG, 'PiP thinking capsule started');
+      this.syncPipPlaybackControl(true);
+      this.refreshPiPWindowInfo();
+      this.writePiPStateHint();
       this.syncAppStorage();
     }).catch((err: BusinessError) => {
       // Never mask a creation failure (1300013): pretending PiP is active would stop all
       // retries and hide the real state from the status label.
       this.pipStarting = false;
       this.pipActive = false;
+      this.pipWindowId = '';
+      this.writePiPStateHint();
       hilog.warn(DOMAIN, TAG, 'startPiP failed: code=%{public}d msg=%{public}s',
         err.code ?? -1, err.message ?? '');
       this.syncAppStorage();
@@ -883,15 +1373,19 @@ export class ThinkingCapsuleManager {
 
   private stopPiP(): void {
     this.pipStarting = false;
+    this.pipWindowId = '';
     if (!this.pipController) {
       this.pipActive = false;
+      this.writePiPStateHint();
       return;
     }
     this.pipController.stopPiP().then(() => {
       this.pipActive = false;
+      this.writePiPStateHint();
       this.syncAppStorage();
     }).catch((_err: BusinessError) => {
       this.pipActive = false;
+      this.writePiPStateHint();
       this.syncAppStorage();
     });
   }
@@ -900,7 +1394,7 @@ export class ThinkingCapsuleManager {
     if (!this.enabled || !this.context) {
       return;
     }
-    if ((this.inBackground || this.automationActive) && this.params.status === 'running') {
+    if (this.displayMode !== 'live_only' && (this.inBackground || this.automationActive) && isActiveCapsuleStatus(this.params.status)) {
       await this.ensurePipController();
       void this.ensurePiPStarted();
     }
@@ -1214,9 +1708,9 @@ export class ThinkingCapsuleManager {
     if (trimmed.length === 0) {
       return '';
     }
-    const profile = AppKnowledgeBase.findProfile(trimmed);
-    if (profile) {
-      return profile.displayName;
+    const known = KNOWN_APP_LABELS[trimmed];
+    if (known && known.length > 0) {
+      return known;
     }
     if (trimmed.startsWith('com.')) {
       const parts = trimmed.split('.');
@@ -1251,12 +1745,20 @@ export class ThinkingCapsuleManager {
       if (action === 'dump_tree') {
         return '正在识别当前界面元素';
       }
-      if (action === 'click' || action === 'click_node' || action === 'double_click' || action === 'long_click') {
+      if (action === 'find_and_click' || action === 'click' || action === 'click_node' ||
+        action === 'click_point' || action === 'double_click' || action === 'long_click') {
         const label = this.pickNodeLabel(args);
         if (label.length > 0) {
           return `正在点击「${label}」`;
         }
-        return '正在点击屏幕目标';
+        return '正在点击目标控件';
+      }
+      if (action === 'ocr') {
+        return '正在识别屏幕文字 (NPU)';
+      }
+      if (action === 'wait_for_ui' || action === 'wait') {
+        const untilText = typeof args['until_text'] === 'string' ? (args['until_text'] as string).trim() : '';
+        return untilText.length > 0 ? `正在等待「${untilText.slice(0, 12)}」出现` : '正在等待页面稳定...';
       }
       if (action === 'input_text') {
         // Strict privacy rule: never expose raw text argument in capsule or notification
@@ -1271,9 +1773,6 @@ export class ThinkingCapsuleManager {
       if (action === 'home') {
         return '正在回到桌面';
       }
-      if (action === 'wait') {
-        return '等待页面加载响应...';
-      }
       if (action === 'list_apps') {
         return '正在检索已安装应用';
       }
@@ -1281,6 +1780,27 @@ export class ThinkingCapsuleManager {
         return '正在执行连贯界面操作';
       }
       return action.length > 0 ? `正在执行界面操作: ${action}` : '正在执行界面操作';
+    }
+
+    if (toolName === 'offline_code' || toolName === 'run_code') {
+      const code = typeof args['code'] === 'string' ? (args['code'] as string) : '';
+      if (code.includes('swai_ui')) {
+        return '正在运行智能 UI 自动化脚本';
+      }
+      return '正在执行本地脚本';
+    }
+    if (toolName === 'jev_decide') {
+      return '正在进行快速视觉决策';
+    }
+    if (toolName === 'hmos_service') {
+      const service = typeof args['service'] === 'string' ? (args['service'] as string) : '';
+      return service === 'calendar' ? '正在管理系统日历' : (service === 'files' ? '正在处理系统文件' : '正在调用系统服务');
+    }
+    if (toolName.startsWith('browser_')) {
+      return '正在操作内置浏览器';
+    }
+    if (toolName === 'bash' || toolName === 'remote_bash') {
+      return toolName === 'remote_bash' ? '正在执行远程终端指令' : '正在执行本地系统指令';
     }
 
     if (toolName === 'calendar') {
@@ -1346,24 +1866,33 @@ export class ThinkingCapsuleManager {
     if (!this.enabled) {
       return '已关闭';
     }
-    if (this.liveViewActive) {
-      return '实况胶囊';
+    const sizeTxt = this.sizeMode === 'compact' ? '紧凑' : (this.sizeMode === 'large' ? '大窗' : '标准');
+    if (this.displayMode === 'live_only') {
+      return this.liveViewActive ? '仅实况窗（活跃）' : '仅顶部实况窗（零遮挡）';
+    }
+    if (this.liveViewActive && this.pipActive) {
+      return `实况 + 画中画 · ${sizeTxt}`;
     }
     if (this.pipActive) {
-      return '画中画胶囊';
+      return `画中画胶囊 · ${sizeTxt}`;
+    }
+    if (this.liveViewActive) {
+      return `实况胶囊 · ${sizeTxt}`;
     }
     if (this.notificationActive) {
-      return '进度通知';
+      return `进度通知 · ${sizeTxt}`;
     }
     if (this.pipController !== null) {
-      return '待命就绪';
+      return `画中画就绪 · ${sizeTxt}`;
     }
-    return '通知兜底';
+    return `通知兜底 · ${sizeTxt}`;
   }
 
   private syncAppStorage(): void {
     AppStorage.setOrCreate('thinkingCapsuleEnabled', this.enabled);
     AppStorage.setOrCreate('thinkingCapsuleSurface', this.computeSurfaceLabel());
     AppStorage.setOrCreate('thinkingCapsuleStep', this.params.headline);
+    AppStorage.setOrCreate('thinkingCapsuleSize', this.sizeMode);
+    AppStorage.setOrCreate('thinkingCapsuleDisplayMode', this.displayMode);
   }
 }

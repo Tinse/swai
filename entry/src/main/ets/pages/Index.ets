@@ -301,6 +301,9 @@ struct Index {
     this.removeDebugStateListener = () => {
       BridgeController.getInstance().removeStateListener(onBridgeSnapshot);
     };
+    ThinkingCapsuleManager.getInstance().setStopRequestHandler(() => {
+      this.handleCapsuleStopRequest();
+    });
 
     const onDshState = (state: DshUiState): void => {
       this.dshEnginePort = state.port;
@@ -964,6 +967,7 @@ struct Index {
     if (this.removeOverlayListener) {
       this.removeOverlayListener();
     }
+    ThinkingCapsuleManager.getInstance().setStopRequestHandler(null);
     if (this.mainWindow) {
       try {
         this.mainWindow.off('windowStatusChange');
@@ -1788,6 +1792,31 @@ struct Index {
   private stopAgent(): void {
     if (this.agentSession) {
       this.agentSession.abort();
+    }
+  }
+
+  private handleCapsuleStopRequest(): void {
+    this.stopAgent();
+    try {
+      BridgeController.getInstance().abort();
+    } catch (_abortErr) {}
+    if (this.dshWebAttached) {
+      try {
+        this.dshWebviewController.runJavaScript(`(() => {
+          const selectors = [
+            'button[aria-label*="Stop" i]',
+            'button[aria-label*="停止"]',
+            'button[title*="Stop" i]',
+            'button[title*="停止"]',
+            '[data-testid*="stop" i]'
+          ];
+          for (const sel of selectors) {
+            const btn = document.querySelector(sel);
+            if (btn && !btn.disabled) { btn.click(); return 'clicked'; }
+          }
+          return 'none';
+        })();`);
+      } catch (_jsErr) {}
     }
   }
 

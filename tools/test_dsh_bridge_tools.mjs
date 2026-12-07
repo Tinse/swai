@@ -198,7 +198,8 @@ async function runTests() {
             return;
           }
           if (parsed.tool === 'bash' && typeof parsed.args?.command === 'string' && parsed.args.command.includes('snapshot_display')) {
-            const m = /snapshot_display -f '([^']+)'/.exec(parsed.args.command);
+            const m = /cp '[^']+' '([^']+)'/.exec(parsed.args.command) ||
+              /snapshot_display -f '([^']+)'/.exec(parsed.args.command);
             if (m && m[1]) {
               fs.mkdirSync(path.dirname(m[1]), { recursive: true });
               fs.writeFileSync(m[1], TINY_JPEG);
@@ -224,6 +225,49 @@ async function runTests() {
 
     // 1. Load bridge/swai-tools.mjs (which imports real @deepseek-ai/dsh-tools defineTool)
     const swaiToolsMod = await import(pathToFileURL(path.join(staging, 'bridge/swai-tools.mjs')).href);
+
+    // Verify swai-jev.mjs matches zipped bridge, registers only jev_decide (no ui_auto hijack)
+    assert.equal(
+      fs.readFileSync(path.join(BRIDGE_DIR, 'swai-jev.mjs'), 'utf8'),
+      fs.readFileSync(path.join(staging, 'bridge/swai-jev.mjs'), 'utf8'),
+      'dsh-runtime.zip bridge/swai-jev.mjs should match source'
+    );
+    const swaiJevMod = await import(pathToFileURL(path.join(staging, 'bridge/swai-jev.mjs')).href);
+    const jevTools = new Map();
+    const disposeHooks = [];
+    swaiJevMod.apply({
+      tools: {
+        register(def) {
+          jevTools.set(def.name, def);
+          return () => jevTools.delete(def.name);
+        }
+      },
+      on(evt, cb) {
+        if (evt === 'dispose') disposeHooks.push(cb);
+      }
+    }, { enabled: false });
+    assert.deepEqual([...jevTools.keys()], ['jev_decide'], 'swai-jev should only register jev_decide helper (no ui_auto)');
+    assert.equal(globalThis.__SWAI_JEV_ACTIVE__, false, 'swai-jev must not hijack main UI routing');
+
+    // Verify local fast-judge proxy binds on 127.0.0.1 with ephemeral token auth
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(process.env.SWAI_JEV_LOCAL_URL?.startsWith('http://127.0.0.1:'), 'swai-jev should expose loopback proxy URL');
+    assert.ok(process.env.SWAI_JEV_LOCAL_TOKEN?.length >= 16, 'swai-jev should set ephemeral proxy token');
+    const badTokResp = await fetch(process.env.SWAI_JEV_LOCAL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Swai-Token': 'wrong' },
+      body: '{}'
+    });
+    assert.equal(badTokResp.status, 403, 'fast-judge proxy must reject invalid token');
+    const disabledResp = await fetch(process.env.SWAI_JEV_LOCAL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Swai-Token': process.env.SWAI_JEV_LOCAL_TOKEN },
+      body: JSON.stringify({ state_text: 'test', questions: {} })
+    });
+    const disabledJson = await disabledResp.json();
+    assert.equal(disabledJson.ok, false);
+    assert.equal(disabledJson.reason, 'jev_disabled');
+    for (const cb of disposeHooks) cb();
 
     // Verify source bridge matches zipped bridge
     assert.equal(
@@ -298,10 +342,11 @@ async function runTests() {
 
     swaiToolsMod.apply(mockCtx);
 
-    // Verify exact 14 registered tools (4 native + 6 browser_* + 2 wechat_* + ui_skill_save + hmos_service)
+    // Verify exact 15 registered tools (4 native + 7 browser_* incl. browser_act + 2 wechat_* + ui_skill_save + hmos_service)
     assert.deepEqual(
       [...registered.keys()].sort(),
       [
+        'browser_act',
         'browser_click',
         'browser_evaluate',
         'browser_extract_text',
@@ -317,10 +362,12 @@ async function runTests() {
         'wechat_post_draft',
         'wechat_render_article'
       ],
-      'swai-tools should register exactly 14 unified tools'
+      'swai-tools should register exactly 15 unified tools'
     );
     assert.equal(promptSections.length, 1);
     assert.ok(promptSections[0].text().includes('browser_navigate'));
+    assert.ok(promptSections[0].text().includes('browser_act'));
+    assert.ok(promptSections[0].text().includes('ui.act('));
     assert.ok(!promptSections[0].text().includes('mcp__swai__'));
     assert.ok(promptSections[0].text().includes('capture_screen'));
     assert.ok(promptSections[0].text().includes('run_sequence'));
@@ -332,16 +379,19 @@ async function runTests() {
     // Verify ui schema updates
     const uiTool = registered.get('ui');
     for (const key of [
-      'anchor', 'use_ocr', 'auto_send', 'clear_first', 'ability_name',
+      'use_ocr', 'auto_send', 'clear_first', 'ability_name',
       'clone_index', 'auto_select_clone',
       'contains_text', 'clickable_only', 'include_all', 'limit', 'click_mode',
-      'x1', 'y1', 'x2', 'y2', 'duration_ms', 'type'
+      'x1', 'y1', 'x2', 'y2', 'duration_ms', 'type',
+      'until_text', 'timeout_ms', 'poll_ms', 'skip_feedback'
     ]) {
       assert.ok(key in uiTool.parameters.properties, `ui tool missing parameter: ${key}`);
     }
-    for (const act of ['run_sequence', 'click_anchor', 'ocr', 'list_apps']) {
+    assert.ok(!('anchor' in uiTool.parameters.properties), 'obsolete blind anchor parameter should be removed');
+    for (const act of ['run_sequence', 'wait_for_ui', 'ocr', 'list_apps']) {
       assert.ok(uiTool.parameters.properties.action.enum.includes(act), `ui tool missing action: ${act}`);
     }
+    assert.ok(!uiTool.parameters.properties.action.enum.includes('click_anchor'), 'obsolete click_anchor action should be removed');
 
     // Verify UI trajectory recording + strict input redaction + ui_skill_save validation/save
     process.env.DSH_HOME = path.join(staging, 'home-opt/.dsh');
@@ -705,6 +755,95 @@ async function runTests() {
       if (presetText.includes('@deepseek-ai/dsh-tool-cordis')) {
         assert.equal(disabledIds.has('cordis-inspect-providers'), false);
       }
+    }
+
+    // Verify browser_act System One micro-loop (click -> preset type -> done, plus NEED_INPUT & LOW_CONFIDENCE escalation)
+    const browserActTool = registered.get('browser_act');
+    assert.ok(browserActTool, 'browser_act tool should be registered');
+    let jevReqIdx = 0;
+    const mockJevServer = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        const body = JSON.parse(raw || '{}');
+        jevReqIdx += 1;
+        let answer;
+        if (body.state_text.includes('NeedInputGoal')) {
+          answer = { next_action: { choice: { e2: 0.93 } } };
+        } else if (body.state_text.includes('LowConfGoal')) {
+          answer = { next_action: { choice: { e1: 0.42, __BLOCKED__: 0.38 } } };
+        } else if (jevReqIdx === 1) {
+          answer = { next_action: { choice: { e2: 0.94 } } };
+        } else if (jevReqIdx === 2) {
+          answer = { next_action: { choice: { e1: 0.96 } } };
+        } else {
+          answer = { next_action: { choice: { __DONE__: 0.98 } } };
+        }
+        const out = JSON.stringify({ ok: true, answers: answer });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(out) });
+        res.end(out);
+      });
+    });
+    await new Promise((r) => mockJevServer.listen(0, '127.0.0.1', r));
+    const mockJevPort = mockJevServer.address().port;
+    const prevJevUrl = process.env.SWAI_JEV_LOCAL_URL;
+    const prevJevTok = process.env.SWAI_JEV_LOCAL_TOKEN;
+    const cdpCalls = [];
+    try {
+      process.env.SWAI_JEV_LOCAL_URL = `http://127.0.0.1:${mockJevPort}/decide`;
+      process.env.SWAI_JEV_LOCAL_TOKEN = 'test-browser-act-tok';
+      swaiToolsMod._setCdpDriverForTest({
+        async snapshot() {
+          return {
+            title: 'Example Docs',
+            url: 'https://example.com/docs',
+            text: 'Welcome to Example Docs',
+            elements: [
+              { idx: 1, tag: 'button', label: 'Search Submit' },
+              { idx: 2, tag: 'input', type: 'text', label: 'Search query' }
+            ]
+          };
+        },
+        async type(arg) {
+          cdpCalls.push({ op: 'type', arg });
+          return { success: true, message: 'typed' };
+        },
+        async click(arg) {
+          cdpCalls.push({ op: 'click', arg });
+          return { success: true, message: 'clicked' };
+        },
+        async evaluate(expr) {
+          cdpCalls.push({ op: 'eval', expr });
+          return true;
+        }
+      });
+
+      const actRes = await browserActTool.execute({
+        goal: 'Search HarmonyOS docs',
+        inputs: { search: 'HarmonyOS' },
+        max_steps: 5
+      }, {});
+      const actJson = JSON.parse(actRes.text);
+      assert.equal(actJson.status, 'DONE');
+      assert.deepEqual(actJson.steps.map((s) => s.action), ['type', 'click', 'done']);
+      assert.equal(cdpCalls[0].op, 'type');
+      assert.equal(cdpCalls[0].arg.text, 'HarmonyOS');
+      assert.equal(cdpCalls[1].op, 'click');
+      assert.equal(cdpCalls[1].arg.index, 1);
+
+      const needInRes = JSON.parse((await browserActTool.execute({ goal: 'NeedInputGoal' }, {})).text);
+      assert.equal(needInRes.status, 'NEED_INPUT');
+      assert.equal(needInRes.element.idx, 2);
+
+      const lowConfRes = JSON.parse((await browserActTool.execute({ goal: 'LowConfGoal', min_confidence: 0.75 }, {})).text);
+      assert.equal(lowConfRes.status, 'LOW_CONFIDENCE');
+    } finally {
+      swaiToolsMod._setCdpDriverForTest(null);
+      if (prevJevUrl === undefined) delete process.env.SWAI_JEV_LOCAL_URL;
+      else process.env.SWAI_JEV_LOCAL_URL = prevJevUrl;
+      if (prevJevTok === undefined) delete process.env.SWAI_JEV_LOCAL_TOKEN;
+      else process.env.SWAI_JEV_LOCAL_TOKEN = prevJevTok;
+      await new Promise((r) => mockJevServer.close(r));
     }
 
     console.log(

@@ -60,7 +60,7 @@ export const DEFAULT_BUILTIN_SKILLS: Skill[] = [
   },
   {
     name: 'hmos-ui-automation',
-    description: '基于原生 ui 工具（dumpLayout @ref/id/pagePath、视觉锚点、ROI 裁剪 OCR、run_sequence）与 capture_screen 的 HarmonyOS NEXT 跨应用自动化操作技能；支持通过 ui_skill_save 沉淀新 UI 技能。',
+    description: '基于统一原生 ui 工具（dumpLayout @ref/id/pagePath、直读 CoreVision OCR、run_sequence 批量执行、wait_for_ui 本地等待）与 capture_screen 的 HarmonyOS NEXT 跨应用自动化操作技能；支持通过 ui_skill_save 沉淀新 UI 技能。',
     filePath: `${DEFAULT_DSH_SKILLS_DIR}/hmos-ui-automation/SKILL.md`,
     baseDir: `${DEFAULT_DSH_SKILLS_DIR}/hmos-ui-automation`,
     isBuiltin: true
@@ -429,46 +429,41 @@ netstat -rn
 `
     );
 
-    // 4. hmos-ui-automation (rewritten around actual Swai ui + capture_screen + ui_skill_save stack)
+    // 4. hmos-ui-automation (Tree-First + cached @ref + run_sequence + wait_for_ui + capture_screen)
     await this.installBuiltinSkill(
       'hmos-ui-automation',
-      '基于原生 ui 工具（dumpLayout @ref/id/pagePath、视觉锚点、ROI 裁剪 OCR、run_sequence）与 capture_screen 的 HarmonyOS NEXT 跨应用自动化操作技能；支持通过 ui_skill_save 沉淀新 UI 技能。',
+      '基于统一原生 ui 工具（dumpLayout @ref/id/pagePath、直读 CoreVision OCR、run_sequence 批量执行、wait_for_ui 本地等待）与 capture_screen 的 HarmonyOS NEXT 跨应用自动化操作技能；支持通过 ui_skill_save 沉淀新 UI 技能。',
       `# HarmonyOS NEXT UI 自动化操作规范
 
 ## 入口
-- 优先调用 \`ui(action="list_apps", contains_text="...")\` 确认目标应用的真实鸿蒙包名（\`bundleName\`）与 \`mainAbility\`，禁止凭经验猜测 Android 包名。
-- 调用 \`ui(action="launch_app", bundle_name="...", ability_name="EntryAbility")\` 启动目标应用；多开分身应用若弹出系统「选择打开方式」底部面板，直接点击其中目标应用主项。
+- 优先调用 \`ui(action="list_apps", contains_text="...")\` 确认目标应用的真实鸿蒙包名（\`bundleName\`），禁止凭经验猜测 Android 包名。
+- 调用 \`ui(action="launch_app", bundle_name="...")\` 启动目标应用（自动解析 \`mainAbility\`，返回首屏交互树与 \`@ref\`，无需再多调一次 \`dump_tree\`）。
 
 ## 步骤
-1. **读界面与判断页面**：先调用 \`ui(action="dump_tree", bundle_name="...")\`。重点查看返回头部：
-   - \`App:\`（当前真实包名）
-   - \`Page:\`（鸿蒙页面路由 \`pagePath\`，例如 \`pages/WechatAppPage\`、\`entry/RootPage\`）
-   - \`TreeQuality:\`（\`full\` / \`sparse\` / \`empty\`）
-   - 优先使用 \`@ref\`（如 \`ref: "@4"\`）或稳定的组件 \`id\` 进行 \`find_and_click\`，比纯文本更抗误触。
-2. **鸿蒙特有图标与无标签容器处理**：
-   - 鸿蒙界面大量顶部图标使用 \`SymbolGlyph\` 或 \`Image\`（无 \`text\`）；优先使用 \`ui(action="click_anchor", anchor="search"|"back"|"more"|"chat_input"|"voice_toggle"|"send")\`。
-   - 对可点击复合容器，\`dump_tree\` 已自动聚合内部子文本到 \`desc\` 中。
-3. **TreeQuality 降级策略（绝不盲目重复 dump_tree）**：
-   - 若 \`TreeQuality\` 为 \`sparse\` 或 \`empty\`（自绘视图 / Canvas / 游戏 / 部分弹窗），\`dump_tree\` 会自动附带**按目标窗口 ROI 裁剪的 CoreVision OCR** 结果，直接依据 OCR 文字与中心坐标点击。
-   - 若仍缺图标位置或需要整体视觉确认，调用 \`capture_screen\` 查看画面后用 \`ui(action="click_point", x=..., y=...)\`。
-4. **文本输入与多步加速**：
-   - 一律用 \`ui(action="input_text", ...)\`（底层走 \`uitest uiInput\` 支持中文，自动支持 \`clear_first\` 与 \`auto_send\`）；禁止用 \`uinput -K -t\` 输入中文，禁止用 \`read\` 读取截图文件。
-   - 对确定的多步流程，用 \`ui(action="run_sequence", steps=[...])\` 在本地一次流水线执行完，大幅减少轮次耗时。
+1. **Tree-First 精准操作（复用状态，零重复 dump）**：
+   - \`launch_app\` 与每次操作都会返回最新的 \`App\` / \`Page\` / \`TreeQuality\` 与 \`@ref\` 列表。
+   - 优先使用 \`@ref\`（如 \`find_and_click(ref="@4")\`）或稳定组件 \`id\` 点击：宿主会自动复用缓存树坐标，免去二次 \`dumpLayout\` 且不会索引漂移。
+2. **动态脚本提速（\`swai_ui\` 微内核）与快速语义判断（\`ui.decide\` / \`ui.check\`）**：
+   - 当任何 App（包括从未见过的新 App）涉及 **≥2 步连贯操作、循环翻页采集或动态等待**时，优先用 \`offline_code\` 动态编写简短 Python 脚本（\`import swai_ui as ui\`，用 \`ui.wait_click\` / \`ui.type_text\` / \`ui.wait_until\` / \`ui.dismiss_if_present\` / \`ui.assert_state\` + \`ui.run_skill\`）：零中间 LLM 轮次，且遇到歧义/超时立即 Fail-Fast 并返回现场截图与控件树供接管。
+   - 在脚本分支中需要快速语义判断（2–5 选项状态分类或“是否达成”二分类，~0.6s）时，可直接调用 \`ui.decide(prompt, choices)\` 或 \`ui.check(question)\`（底层走 System One 快速判断，不用于 30 选 1 坐标猜框）。
+   - 若仅做简单单步线性等待或 2 步固定点击，也可用 \`ui(action="wait_for_ui")\` 或 \`ui(action="run_sequence")\`。
+3. **按需视觉降级（绝不盲猜坐标）**：
+   - 仅当 \`TreeQuality\` 为 \`sparse\` / \`empty\`，或需要定位无文本图标（如放大镜、关闭 \`✕\`、相机图标）时，调用 \`ui(action="ocr")\` 或 \`capture_screen\` 观察清晰原图后用 \`ui(action="click_point", x=..., y=...)\` 精准点击。
+4. **中文文本输入**：
+   - 一律用 \`ui(action="input_text", ...)\`（支持中文与鸿蒙 \`RichEditor\`，默认 \`clear_first=true\`）；禁止用 \`uinput -K -t\` 输入中文，禁止用 \`read\` 读取截图文件。
 5. **沉淀可复用 UI 技能**：
-   - 完成一次多步跨应用流程后，调用 \`ui_skill_save(mode="inspect_trace")\` 读取已脱敏的真实步骤（已自动抹除用户输入原文），再用 \`ui_skill_save(mode="save", ...)\` 沉淀为五段式技能保存到 \`.dsh/skills/\`。
+   - 完成一次多步跨应用流程后，调用 \`ui_skill_save(mode="inspect_trace")\` 读取脱敏轨迹，再用 \`ui_skill_save(mode="save", ...)\` 保存五段式技能到 \`.dsh/skills/\`。
 
 ## 容易出错的地方
-- **分屏视角混淆**：\`launch_app\` 默认尝试上下分屏。所有带坐标的操作与 \`ocr\` 均已按当前目标窗口边界隔离，仍应核对 \`App:\` 是否已经切回目标应用（或从 \`com.ohos.sceneboard\` 弹窗进入）。
-- **NO_EFFECT 不得连点**：工具返回 \`[ACTION EFFECT]: NO_EFFECT\` 时，严禁重复点击完全相同的坐标；应重新 \`dump_tree\` 检查 \`@ref\` / 窗口变化，或改用 \`click_anchor\` / \`ocr\` / \`swipe\`。
-- **风控节奏 Apps**：对标记 \`pace=careful\` 的应用（如微信 \`com.tencent.wechat\`、小红书 \`com.xingin.xhs_hos\`、支付宝 \`com.alipay.mobile.client\`），宿主会自动插入 \`450-850ms\` 随机节流；不要并发高频点击或高速翻页。
+- **NO_EFFECT 不得连点**：工具返回 \`[ACTION EFFECT]: NO_EFFECT\` 时，严禁重复点击完全相同的坐标；应调用 \`capture_screen\` 或 \`dump_tree\` 核实当前画面后再决定下一步。
+- **风控节奏 Apps**：对微信、小红书、支付宝、美团、淘宝等应用，宿主已自动节流；避免高速连刷。
 
 ## 怎样算办成（核实证据）
-- 每步均核对动作后返回的 \`App:\`、\`Page:\` 与 \`[Post-Action Screen State]\` 中的真实控件或文本变化，禁止仅凭“点击返回成功”宣布任务完成。
-- 目标结果必须在页面元素文本或 \`capture_screen\` 画面中可见（例如提示词出现、列表出现新条目、页面切换至目标 \`pagePath\`）。
+- 核对返回的 \`App:\`、\`Page:\` 与 \`[Post-Action Screen State]\` 中的真实控件或文本变化（必要时用 \`capture_screen\` 确认），禁止仅凭点击成功宣布完成。
 
 ## 什么时候停下交给用户
 - 涉及付款、转账、红包、下单结算、删除重要数据、更改账号密码或实名信息；
-- 出现登录扫码、短信/图形验证码、安全键盘或防截屏黑屏保护页（\`TreeQuality: empty\` 且截图/OCR 均为空白）；
+- 出现登录扫码、短信/图形验证码、安全键盘或防截屏黑屏保护页；
 - 用户未明确授权对外发送消息/公开发布内容前的最终确认。
 `
     );
@@ -481,43 +476,38 @@ netstat -rn
 
 ## 入口
 - 包名：\`com.tencent.wechat\`，入口 Ability：\`EntryAbility\`（主框架实测 \`pagePath: pages/WechatAppPage\`）。
-- 启动命令：\`ui(action="launch_app", bundle_name="com.tencent.wechat", ability_name="EntryAbility")\`（默认自动处理分身弹窗并点击第 1 个主「微信」）。
-- **多开分身默认策略**：若手机装有多个微信（「微信」与「微信1」），系统可能弹出底部「选择打开方式」面板：
-  - \`launch_app\` 默认（\`clone_index=0\`）会自动点击**第 1 个「微信」**直接进入主微信，无需停下询问用户；
-  - 仅当用户明确要求“用微信1/小号/分身”时传 \`clone_index=1\`；
-  - 若在后续界面看到该面板且尚未自动关闭，直接点击第 1 个 \`text="微信"\` 项（\`index=0\`）即可。
+- 启动命令：\`ui(action="launch_app", bundle_name="com.tencent.wechat")\`（默认 \`clone_index=0\` 自动处理「选择打开方式」主微信分身弹窗并返回首屏交互树）。
+- 仅当用户明确要求“用微信1/小号/分身”时传 \`clone_index=1\`。
 
 ## 步骤
 ### 场景 A：切换底部主标签（微信 / 通讯录 / 发现 / 我）
-1. 在 \`pages/WechatAppPage\` 上查看底部标签文本节点（实测底部 \`Text\` 标签为 \`微信\`、\`通讯录\`、\`发现\`、\`我\`），或查看顶部导航标题 \`id="WeTopNavigationBarCenterTitle_..."\` 判断当前所在标签页。
+1. 在 \`pages/WechatAppPage\` 上查看底部标签文本节点（\`微信\`、\`通讯录\`、\`发现\`、\`我\`），或查看顶部导航标题 \`id="WeTopNavigationBarCenterTitle_..."\` 判断当前所在标签页。
 2. 调用 \`ui(action="find_and_click", bundle_name="com.tencent.wechat", text="<目标标签名>")\` 切换。
 
 ### 场景 B：搜索联系人 / 群聊并查看或发送消息
-1. 若目标会话在当前列表不可见，调用 \`ui(action="click_anchor", bundle_name="com.tencent.wechat", anchor="search")\` 点击右上角放大镜（实测微信顶部搜索/加号多为无文本 \`SymbolGlyph\`/\`Image\` 图标）。
+1. 若目标会话在当前列表不可见，先在树中查找顶部右上角搜索图标节点（\`@ref\` / \`desc\` / \`id\`）；若无文字标签，调用 \`capture_screen\` 看准放大镜图标坐标后 \`click_point\` 点击。
 2. 调用 \`ui(action="input_text", bundle_name="com.tencent.wechat", content="<联系人或群名>", clear_first=true)\` 输入检索词。
-3. 在搜索结果中用 \`dump_tree(bundle_name="com.tencent.wechat")\` 查看结果项，优先使用 \`@ref\` 点击**列表结果项**（而非输入框本身）；若列表文字缺失，改用 \`ui(action="ocr", bundle_name="com.tencent.wechat")\` 按 OCR 行坐标点击。
-4. 进入会话后，先核对顶部导航栏标题（\`WeTopNavigationBarCenterTitle_...\`）确认为目标联系人/群名：
-   - **只读汇总**：读取列表可见文本 / OCR 文字，必要时适度 \`swipe(direction="down"|"up")\` 翻看；注意 \`pace=careful\` 不要高速连刷。
-   - **发送消息（须在用户明确要求发给谁和发什么之后）**：先点击 \`click_anchor(anchor="chat_input")\`（若页面显示「按住 说话」，先点 \`click_anchor(anchor="voice_toggle")\` 切回键盘）；再调用 \`input_text(content="<消息正文>", auto_send=false)\`，**先确认草稿无误、再确认是否已获发送授权**，然后点击 \`发送\`（或 \`auto_send=true\`）。
+3. 在返回的交互树中用 \`@ref\` 点击**列表结果项**（而非顶部输入框本身）；若列表文字缺失，改用 \`ui(action="ocr", bundle_name="com.tencent.wechat")\` 或 \`capture_screen\` 定位点击。
+4. 进入会话后，先核对顶部导航栏标题确认为目标联系人/群名：
+   - **只读汇总**：读取列表可见文本 / OCR 文字，必要时适度 \`swipe(direction="down"|"up")\` 翻看。
+   - **发送消息（须在用户明确要求发给谁和发什么之后）**：若底部显示「按住 说话」，先用 \`capture_screen\` 确认左侧键盘切换图标后点击切换；再调用 \`ui(action="input_text", bundle_name="com.tencent.wechat", content="<消息正文>", auto_send=false)\`（已原生支持 \`RichEditor\`），确认草稿与发送授权无误后再点「发送」或传 \`auto_send=true\`。
 
 ### 场景 C：进入朋友圈或小程序
-- 点击底部 \`发现\` → 点击 \`朋友圈\`（右上角相机按钮通常为无文字 \`SymbolGlyph\`/\`Image\`）；小程序入口优先通过顶部搜索框搜索进入。
+- 点击底部 \`发现\` → 点击 \`朋友圈\`；小程序入口优先通过顶部搜索框搜索进入。
 
 ## 容易出错的地方
-- **只看文字会漏掉大量图标**：实测鸿蒙微信主框架约 170+ 节点中仅有约 13 个带 \`clickable=true\`、大量图标使用 \`SymbolGlyph\` 与嵌套 \`Stack\`/\`Row\`/\`Column\`；优先借助聚合描述、\`@ref\` 与 \`click_anchor\`。
-- **输入框为 \`RichEditor\`**：未聚焦前在常规 \`TextInput\` 筛选里可能不显示，使用 \`anchor="chat_input"\` 或 \`input_text\` 自动识别。
+- **只看文字会漏掉图标**：鸿蒙微信顶部搜索/加号/相机等图标多为无文本 \`SymbolGlyph\`/\`Image\`，若树节点无明确 \`@ref\`，直接调用 \`capture_screen\` 看图点击，绝不盲猜坐标。
 - **搜索结果防误点输入框**：搜索词与结果联系人名字相同，务必选择列表项（\`@ref\` 或非输入框节点），避免点回顶部搜索框。
 - **分身识别**：如遇「选择打开方式」弹窗，默认选第 1 个主微信（无角标），勿点带 \`iconMark\` 的分身项（除非用户明确要求）。
-- **防风控节流（\`pace=careful\`）**：\`UiTool\` 对 \`com.tencent.wechat\` 已启用 \`450-850ms\` 自动动作节流；长列表浏览时适度停顿。
 
 ## 怎样算办成（核实证据）
 - 切换页面：顶部标题 \`WeTopNavigationBarCenterTitle_...\`（或页面 \`pagePath\`）已变为目标名称。
-- 发送消息：底部输入框已清空（不再残留待发草稿），且消息区顶部/最新可见文本或 OCR 中已出现本次发出的消息内容。
-- 汇总/查询：向用户陈述的内容全部来自实际读取到的节点文本、OCR 结果或 \`capture_screen\` 观察到的内容，未猜测未展示的消息。
+- 发送消息：底部输入框已清空，且消息区最新可见文本或 \`capture_screen\` 中已出现本次发出的消息内容。
+- 汇总/查询：陈述内容全部来自实际读取到的节点文本、OCR 或截图，不得臆测。
 
 ## 什么时候停下交给用户
 - 任何**微信支付、发红包、转账、收款确认**页面；
-- **首次向外部联系人/群发送重要、不可撤回或敏感内容前**（若用户仅要求“起草”或目标联系人名称存在多个相似候选如同名好友/群，必须停下确认）；
+- **首次向外部联系人/群发送重要、不可撤回或敏感内容前**（若用户仅要求“起草”或存在同名候选，必须停下确认）；
 - 遇到登录扫码、滑块风控验证、账号安全提示、或密码/验证弹窗。
 `
     );

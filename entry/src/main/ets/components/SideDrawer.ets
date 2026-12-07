@@ -14,7 +14,11 @@ import { AgentConfigStore } from '../agent/AgentConfigStore';
 import { RemoteBashTool } from '../agent/tools/RemoteBashTool';
 import { RemoteServerConfig } from '../agent/types';
 import { BackgroundKeepAliveManager, KeepAliveMode } from '../service/BackgroundKeepAliveManager';
-import { ThinkingCapsuleManager } from '../window/ThinkingCapsuleManager';
+import {
+  CapsuleDisplayMode,
+  CapsuleSizeMode,
+  ThinkingCapsuleManager
+} from '../window/ThinkingCapsuleManager';
 import {
   DebugPhaseUiCopy,
   getDebugPhaseSummary,
@@ -67,6 +71,7 @@ export struct SideDrawer {
   @Prop @Watch('onCurrentActivePageChange') currentActivePage: string = 'dsh'; // 'console' | 'dsh' | 'browser'
   @State private activePage: string = 'dsh';
   @State private showKeepAliveMenu: boolean = false;
+  @State private showCapsuleStyleMenu: boolean = false;
   @State private showRemoteSshSheet: boolean = false;
   @State private remoteEnabled: boolean = false;
   @State private remoteHost: string = '';
@@ -81,6 +86,8 @@ export struct SideDrawer {
   @StorageProp('bgKeepAliveStatusText') bgKeepAliveStatusText: string = '准备启动';
   @StorageProp('thinkingCapsuleEnabled') thinkingCapsuleEnabled: boolean = true;
   @StorageProp('thinkingCapsuleSurface') thinkingCapsuleSurface: string = '待命就绪';
+  @StorageProp('thinkingCapsuleSize') thinkingCapsuleSize: CapsuleSizeMode = 'standard';
+  @StorageProp('thinkingCapsuleDisplayMode') thinkingCapsuleDisplayMode: CapsuleDisplayMode = 'pip_and_live';
   @StorageProp('appUpdateShowBadge') appUpdateShowBadge: boolean = false;
 
   onClose?: () => void = undefined;
@@ -400,6 +407,108 @@ export struct SideDrawer {
         .onClick(() => {
           BackgroundKeepAliveManager.getInstance().setMode('off');
           this.showKeepAliveMenu = false;
+        })
+    }
+    .menuItemDivider({
+      color: $r('sys.color.comp_divider'),
+      strokeWidth: LengthMetrics.vp(0.5),
+      startMargin: LengthMetrics.vp(12),
+      endMargin: LengthMetrics.vp(12)
+    })
+    .borderRadius(20)
+  }
+
+  private getCapsuleStyleSummary(): string {
+    if (this.thinkingCapsuleDisplayMode === 'live_only') {
+      return '仅顶部实况窗';
+    }
+    if (this.thinkingCapsuleSize === 'compact') {
+      return '紧凑小窗';
+    }
+    if (this.thinkingCapsuleSize === 'large') {
+      return '大窗模式';
+    }
+    return '标准尺寸';
+  }
+
+  @Builder
+  CapsuleStyleMenu() {
+    Menu() {
+      MenuItem({ content: '画中画悬浮窗尺寸' })
+        .contentFont({ size: 13, weight: FontWeight.Medium })
+        .contentFontColor($r('sys.color.font_secondary'))
+        .enabled(false)
+
+      MenuItem({
+        content: '紧凑小窗 (320×180)',
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.arrow_down_right_and_arrow_up_left'))
+          .fontColor([$r('sys.color.icon_primary')]),
+        symbolEndIcon: (this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'compact')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([$r('sys.color.icon_emphasize')])
+          : undefined
+      })
+        .contentFont({ size: 15 })
+        .contentFontColor((this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'compact')
+          ? $r('sys.color.icon_emphasize') : $r('sys.color.font_primary'))
+        .onClick(() => {
+          ThinkingCapsuleManager.getInstance().setDisplayMode('pip_and_live');
+          ThinkingCapsuleManager.getInstance().setSizeMode('compact');
+          this.showCapsuleStyleMenu = false;
+        })
+
+      MenuItem({
+        content: '标准舒适 (360×196 · 推荐)',
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.circle_filled_and_circle'))
+          .fontColor([$r('sys.color.icon_primary')]),
+        symbolEndIcon: (this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'standard')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([$r('sys.color.icon_emphasize')])
+          : undefined
+      })
+        .contentFont({ size: 15 })
+        .contentFontColor((this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'standard')
+          ? $r('sys.color.icon_emphasize') : $r('sys.color.font_primary'))
+        .onClick(() => {
+          ThinkingCapsuleManager.getInstance().setDisplayMode('pip_and_live');
+          ThinkingCapsuleManager.getInstance().setSizeMode('standard');
+          this.showCapsuleStyleMenu = false;
+        })
+
+      MenuItem({
+        content: '大窗模式 (400×220)',
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+          .fontColor([$r('sys.color.icon_primary')]),
+        symbolEndIcon: (this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'large')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([$r('sys.color.icon_emphasize')])
+          : undefined
+      })
+        .contentFont({ size: 15 })
+        .contentFontColor((this.thinkingCapsuleDisplayMode !== 'live_only' && this.thinkingCapsuleSize === 'large')
+          ? $r('sys.color.icon_emphasize') : $r('sys.color.font_primary'))
+        .onClick(() => {
+          ThinkingCapsuleManager.getInstance().setDisplayMode('pip_and_live');
+          ThinkingCapsuleManager.getInstance().setSizeMode('large');
+          this.showCapsuleStyleMenu = false;
+        })
+
+      MenuItem({ content: '无遮挡模式' })
+        .contentFont({ size: 13, weight: FontWeight.Medium })
+        .contentFontColor($r('sys.color.font_secondary'))
+        .enabled(false)
+
+      MenuItem({
+        content: '仅顶部实况窗（零画面遮挡）',
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.bolt_filled_on_circle'))
+          .fontColor([$r('sys.color.icon_primary')]),
+        symbolEndIcon: this.thinkingCapsuleDisplayMode === 'live_only'
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([$r('sys.color.icon_emphasize')])
+          : undefined
+      })
+        .contentFont({ size: 15 })
+        .contentFontColor(this.thinkingCapsuleDisplayMode === 'live_only'
+          ? $r('sys.color.icon_emphasize') : $r('sys.color.font_primary'))
+        .onClick(() => {
+          ThinkingCapsuleManager.getInstance().setDisplayMode('live_only');
+          this.showCapsuleStyleMenu = false;
         })
     }
     .menuItemDivider({
@@ -740,6 +849,59 @@ export struct SideDrawer {
               .onClick(() => {
                 ThinkingCapsuleManager.getInstance().setEnabled(!this.thinkingCapsuleEnabled);
               })
+
+              if (this.thinkingCapsuleEnabled) {
+                Divider()
+                  .color($r('sys.color.comp_divider'))
+                  .strokeWidth(0.5)
+                  .margin({ left: 48, right: 16 })
+
+                Row({ space: 12 }) {
+                  SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                    .fontSize(18)
+                    .fontColor([$r('sys.color.icon_secondary')])
+
+                  Column({ space: 2 }) {
+                    Text('悬浮窗样式与尺寸')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.font_primary'))
+                      .maxLines(1)
+
+                    Text('轻点悬浮窗可一键暂停 · 拖至边缘自动收起')
+                      .fontSize(11)
+                      .fontColor($r('sys.color.font_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Row({ space: 5 }) {
+                    Text(this.getCapsuleStyleSummary())
+                      .fontSize(13)
+                      .fontColor($r('sys.color.font_secondary'))
+                    SymbolGlyph($r('sys.symbol.arrowtriangle_down_fill'))
+                      .fontSize(11)
+                      .fontColor([$r('sys.color.icon_tertiary')])
+                  }
+                  .alignItems(VerticalAlign.Center)
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 54 })
+                .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+                .alignItems(VerticalAlign.Center)
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
+                .bindMenu(this.showCapsuleStyleMenu, this.CapsuleStyleMenu(), {
+                  placement: Placement.BottomRight,
+                  onDisappear: () => {
+                    this.showCapsuleStyleMenu = false;
+                  }
+                })
+                .onClick(() => {
+                  this.showCapsuleStyleMenu = true;
+                })
+              }
 
               Divider()
                 .color($r('sys.color.comp_divider'))

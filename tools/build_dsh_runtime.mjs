@@ -150,6 +150,101 @@ function patchFrontendStaticCache(nodeModulesDir) {
   }
 }
 
+function patchBlankSessionPermissionSync(nodeModulesDir) {
+  // 1. Sync live blank sessions whenever defaultPreset changes via Settings (app-boot/config-reload)
+  const permPath = path.join(nodeModulesDir, '@deepseek-ai/dsh-permission-presets/lib/index.js');
+  if (fs.existsSync(permPath)) {
+    let src = fs.readFileSync(permPath, 'utf8');
+    if (!src.includes('SWAI_SYNC_BLANK_PERMISSION')) {
+      const target = '\t\t\tfor (const agent of ctx.agents.list()) this.pinInitialPermission(agent.session);';
+      const replacement = `${target}
+\t\t\t/* SWAI_SYNC_BLANK_PERMISSION */
+\t\t\tlet __swaiLastDefaultPreset = this.defaultPreset;
+\t\t\tctx.on("app-boot/config-reload", () => {
+\t\t\t\ttry {
+\t\t\t\t\tconst nextDefault = this.defaultPreset;
+\t\t\t\t\tif (nextDefault === __swaiLastDefaultPreset) return;
+\t\t\t\t\t__swaiLastDefaultPreset = nextDefault;
+\t\t\t\t\tfor (const agent of ctx.agents.list()) {
+\t\t\t\t\t\tconst boundary = ctx.agents.turnBoundaryOf(agent.session);
+\t\t\t\t\t\tif (boundary.openTurnStartSeq === null && boundary.lastTurn === 0 && this.current(agent.session) !== nextDefault) {
+\t\t\t\t\t\t\tthis.set(agent.session, nextDefault);
+\t\t\t\t\t\t}
+\t\t\t\t\t}
+\t\t\t\t} catch (_err) {}
+\t\t\t});`;
+      if (src.includes(target)) {
+        src = src.replace(target, replacement);
+        fs.writeFileSync(permPath, src);
+        console.log('[build_dsh_runtime] Patched dsh-permission-presets to sync live blank sessions on defaultPreset change');
+      } else {
+        console.warn('[build_dsh_runtime] WARNING: Could not patch dsh-permission-presets blank session sync');
+      }
+    }
+  }
+
+  // 2. Sync reused blank sessions (live or resumed) to current defaultPreset when starting a new session
+  const sessionCtrlPath = path.join(nodeModulesDir, '@deepseek-ai/dsh-api-session-controller/lib/index.js');
+  if (fs.existsSync(sessionCtrlPath)) {
+    let src = fs.readFileSync(sessionCtrlPath, 'utf8');
+    if (!src.includes('SWAI_SYNC_BLANK_PERMISSION')) {
+      const targetReuseLive = `\t\tif (presets === void 0 || target === void 0 || target === current) return live;
+\t\ttry {
+\t\t\tawait presets.select(live, target);
+\t\t} catch (error) {
+\t\t\tif (remoteErrorOf(error)?.code !== "agent-preset/locked") throw error;
+\t\t\treturn;
+\t\t}
+\t\treturn live;`;
+      const replacementReuseLive = `\t\tconst __swaiSyncBlankPerm = (session) => {
+\t\t\t/* SWAI_SYNC_BLANK_PERMISSION */
+\t\t\ttry {
+\t\t\t\tconst perm = this.ctx.get("permissionPresets");
+\t\t\t\tif (perm !== void 0) {
+\t\t\t\t\tconst targetPerm = perm.defaultPreset;
+\t\t\t\t\tif (perm.current(session) !== targetPerm) perm.set(session, targetPerm);
+\t\t\t\t}
+\t\t\t} catch (_err) {}
+\t\t};
+\t\tif (presets === void 0 || target === void 0 || target === current) {
+\t\t\t__swaiSyncBlankPerm(live.session);
+\t\t\treturn live;
+\t\t}
+\t\ttry {
+\t\t\tawait presets.select(live, target);
+\t\t} catch (error) {
+\t\t\tif (remoteErrorOf(error)?.code !== "agent-preset/locked") throw error;
+\t\t\treturn;
+\t\t}
+\t\t__swaiSyncBlankPerm(live.session);
+\t\treturn live;`;
+
+      const targetReuseSetup = `\t\t\tif (target !== void 0 && this.presetForSession(agent.session) !== target) agent.session.append("agent-preset/selected", { agentPreset: target });
+\t\t\treturn commit;`;
+      const replacementReuseSetup = `\t\t\tif (target !== void 0 && this.presetForSession(agent.session) !== target) agent.session.append("agent-preset/selected", { agentPreset: target });
+\t\t\t/* SWAI_SYNC_BLANK_PERMISSION */
+\t\t\ttry {
+\t\t\t\tconst perm = this.ctx.get("permissionPresets");
+\t\t\t\tif (perm !== void 0) {
+\t\t\t\t\tconst targetPerm = perm.defaultPreset;
+\t\t\t\t\tif (perm.current(agent.session) !== targetPerm) perm.set(agent.session, targetPerm);
+\t\t\t\t}
+\t\t\t} catch (_err) {}
+\t\t\treturn commit;`;
+
+      if (src.includes(targetReuseLive) && src.includes(targetReuseSetup)) {
+        src = src
+          .replace(targetReuseLive, replacementReuseLive)
+          .replace(targetReuseSetup, replacementReuseSetup);
+        fs.writeFileSync(sessionCtrlPath, src);
+        console.log('[build_dsh_runtime] Patched dsh-api-session-controller to sync defaultPreset on blank session reuse');
+      } else {
+        console.warn('[build_dsh_runtime] WARNING: Could not patch dsh-api-session-controller blank session reuse');
+      }
+    }
+  }
+}
+
 const MOBILE_TRIM_DISABLED_IDS = [
   'otel',
   'session-telemetry-otel',
@@ -497,8 +592,9 @@ function main() {
       console.log('[build_dsh_runtime] Pre-stubbed node-addon-system/lib/flock.js');
     }
 
-    // Patch frontend-static for immutable /assets/* caching & pre-bundle active Cordis plugins
+    // Patch frontend-static for immutable /assets/* caching, blank session permission sync, & pre-bundle active Cordis plugins
     patchFrontendStaticCache(path.join(staging, 'node_modules'));
+    patchBlankSessionPermissionSync(path.join(staging, 'node_modules'));
     prebundleActiveCordisPlugins(staging, path.join(staging, 'node_modules'));
 
     // Prune dev-only artifacts & non-target native binaries
